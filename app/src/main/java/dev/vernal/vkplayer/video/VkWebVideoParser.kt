@@ -73,7 +73,6 @@ object VkWebVideoParser {
         parseItems(JSONArray(json))
 
     private fun parseItems(array: JSONArray): List<VkWebVideo> {
-        val array = JSONArray(json)
         val seen = HashSet<String>()
         val videos = ArrayList<VkWebVideo>()
         for (i in 0 until minOf(array.length(), 300)) {
