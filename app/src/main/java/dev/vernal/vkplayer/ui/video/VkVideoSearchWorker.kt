@@ -26,6 +26,7 @@ import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
 import dev.vernal.vkplayer.video.isVkVideoSearchPageUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import org.json.JSONObject
+import org.json.JSONTokener
 
 /**
  * Loads an official VK video search page in a single persistent WebView, scans
@@ -63,9 +64,11 @@ fun VkVideoSearchWorker(
     var browser by remember { mutableStateOf<WebView?>(null) }
     var lastMoreRequest by remember { mutableIntStateOf(0) }
     var epoch by remember { mutableIntStateOf(0) }
-    var correctionAttempted by remember { mutableStateOf(false) }
+    var searchStarted by remember { mutableStateOf(false) }
+    var fallbackOpened by remember { mutableStateOf(false) }
+    var searchAttempts by remember { mutableIntStateOf(0) }
     var foundAny by remember { mutableStateOf(false) }
-    var rejectedWrongQuery by remember { mutableStateOf(false) }
+    var lastDiagnostic by remember { mutableStateOf<String?>(null) }
     var disposed by remember { mutableStateOf(false) }
 
     fun isSearchPage(view: WebView): Boolean =
@@ -95,19 +98,15 @@ fun VkVideoSearchWorker(
                     onItemsLatest(snapshot.videos)
                 }
             } else if (snapshot != null) {
-                // Never show popular/recommended videos as search results if
-                // VK has displayed literal CP1251 escapes such as %EF%F3.
-                rejectedWrongQuery = true
+                // Don't call every mismatch an encoding error. This may be
+                // the wrong search input or a VK landing page instead.
+                lastDiagnostic = snapshot.safeDiagnostic(query)
             }
             if (finalScan) {
                 if (!foundAny) {
                     onErrorLatest(
-                        if (rejectedWrongQuery)
-                            "VK исказил поисковый запрос. Откройте веб-поиск " +
-                                "и проверьте значение в строке поиска."
-                        else
-                            "Не удалось прочитать результаты VK. " +
-                                "Можно открыть веб-поиск для проверки страницы."
+                        "Не удалось подтвердить выдачу по запросу. " +
+                            (lastDiagnostic ?: "Поисковая форма VK не дала результатов.")
                     )
                 }
                 onLoadingLatest(false)
@@ -193,22 +192,49 @@ fun VkVideoSearchWorker(
                             return
                         }
 
-                        // Some VK page variants rewrite the input with legacy
-                        // percent escapes. Repair the displayed search field
-                        // with actual Unicode input once per search, if needed.
-                        if (!correctionAttempted) {
-                            correctionAttempted = true
-                            // The search form can mount *after* onPageFinished.
-                            // Recheck a few times; the JS only acts on malformed values.
-                            listOf(300L, 1700L, 3200L).forEach { delay ->
+                        val currentUrl = view.url.orEmpty()
+                        // When VK navigates after submitting the search form,
+                        // don't resubmit on every onPageFinished callback.
+                        if (!searchStarted && currentUrl.contains("?q=")) {
+                            searchStarted = true
+                        }
+                        if (searchStarted) {
+                            scheduleScans(view, currentEpoch)
+                        } else {
+                            // Start on VK's homepage and type the actual
+                            // Unicode string through its own search control.
+                            // That avoids guessing VK's query-string encoding.
+                            listOf(350L, 1400L, 2700L, 4100L).forEachIndexed { index, delay ->
                                 handler.postDelayed({
-                                    if (!disposed && browser === view && currentEpoch == epoch) {
-                                        view.evaluateJavascript(correctQueryScript, null)
+                                    if (disposed || browser !== view ||
+                                        currentEpoch != epoch || searchStarted
+                                    ) return@postDelayed
+                                    searchAttempts++
+                                    view.evaluateJavascript(correctQueryScript) { raw ->
+                                        if (disposed || browser !== view ||
+                                            currentEpoch != epoch
+                                        ) return@evaluateJavascript
+                                        val status = runCatching {
+                                            JSONTokener(raw).nextValue() as? String
+                                        }.getOrNull().orEmpty()
+                                        if (status in setOf(
+                                                "already-searching",
+                                                "form-submitted",
+                                                "button-clicked",
+                                                "field-updated",
+                                            )
+                                        ) {
+                                            searchStarted = true
+                                            scheduleScans(view, currentEpoch)
+                                        } else if (index == 3 && !fallbackOpened) {
+                                            fallbackOpened = true
+                                            searchStarted = true
+                                            view.loadUrl(vkPublicVideoSearchUrl(query))
+                                        }
                                     }
                                 }, delay)
                             }
                         }
-                        scheduleScans(view, currentEpoch)
                     }
 
                     override fun onReceivedError(
@@ -223,7 +249,9 @@ fun VkVideoSearchWorker(
                     }
                 }
                 browser = this
-                loadUrl(vkPublicVideoSearchUrl(query))
+                // Prefer VK's own search UI. Loading a prebuilt Unicode URL
+                // is only a fallback when no search form can be found.
+                loadUrl("https://vkvideo.ru/")
             }
         },
         onRelease = { view ->
@@ -237,7 +265,7 @@ fun VkVideoSearchWorker(
 
     LaunchedEffect(browser, requestMore) {
         val view = browser
-        if (view != null && requestMore > lastMoreRequest && !disposed) {
+        if (view != null && requestMore > lastMoreRequest && !disposed && searchStarted) {
             lastMoreRequest = requestMore
             onLoadingLatest(true)
             val currentEpoch = epoch

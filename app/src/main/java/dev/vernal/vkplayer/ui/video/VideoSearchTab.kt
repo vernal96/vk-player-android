@@ -1,6 +1,9 @@
 package dev.vernal.vkplayer.ui.video
 
 import android.content.Intent
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -205,6 +208,20 @@ fun VideoSearchTab() {
                                 onClick = { showWebFallback = true },
                             ) {
                                 Text("Открыть веб-поиск VK")
+                            }
+                            loadError?.takeIf { it.isNotBlank() }?.let { diagnostic ->
+                                androidx.compose.material3.TextButton(
+                                    onClick = {
+                                        val clipboard = context.getSystemService(
+                                            Context.CLIPBOARD_SERVICE
+                                        ) as ClipboardManager
+                                        clipboard.setPrimaryClip(
+                                            ClipData.newPlainText("VK search diagnostic", diagnostic)
+                                        )
+                                    },
+                                ) {
+                                    Text("Скопировать диагностику")
+                                }
                             }
                         }
                     }
