@@ -10,10 +10,10 @@
     try { target = new URL(link.getAttribute('href'), document.baseURI); }
     catch (_) { continue; }
     if (target.protocol !== 'https:') continue;
-    if (!/^(?:www\\.|m\\.)?(?:vk\\.com|vkvideo\\.ru)$/.test(target.hostname)) continue;
+    if (!/^(?:www\.|m\.)?(?:vk\.com|vkvideo\.ru)$/.test(target.hostname)) continue;
     const path = target.pathname;
-    if (!/^\\/(?:video|clip)-?\\d+_\\d+/.test(path) &&
-        !(path === '/video' && /^(?:video|clip)-?\\d+_\\d+/.test(target.searchParams.get('z') || ''))) continue;
+    if (!/^\/(?:video|clip)-?\d+_\d+/.test(path) &&
+        !(path === '/video' && /^(?:video|clip)-?\d+_\d+/.test(target.searchParams.get('z') || ''))) continue;
     if (seen.has(target.href)) continue;
     seen.add(target.href);
     const card = link.closest('[data-testid*="video"], [class*="VideoCard"], [class*="video_card"], article, li') ||
@@ -22,7 +22,7 @@
     const labelElement = card.querySelector('[data-testid*="title"], [class*="title"], h2, h3');
     const rawTitle = (link.getAttribute('aria-label') || link.getAttribute('title') ||
       (labelElement && labelElement.textContent) || (img && img.getAttribute('alt')) ||
-      link.textContent || '').trim().replace(/\\s+/g, ' ');
+      link.textContent || '').trim().replace(/\s+/g, ' ');
     const thumb = img ? (img.currentSrc || img.getAttribute('data-src') || img.getAttribute('src') || '') : '';
     const timeElement = card.querySelector('time, [class*="duration"], [class*="Duration"]');
     const duration = timeElement ? (timeElement.textContent || '').trim() : '';

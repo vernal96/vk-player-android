@@ -17,7 +17,7 @@ data class VkWebVideo(
 
 /** A conservative parser: only recognizable VK video/clip page links are accepted. */
 object VkWebVideoParser {
-    private val mediaPath = Regex("""^/(?:video|clip)-?\\d+_\\d+(?:/.*)?$""")
+    private val mediaPath = Regex("""^/(?:video|clip)-?\d+_\d+(?:/.*)?$""")
 
     /**
      * WebView.evaluateJavascript serializes the JS return value as JSON.
@@ -42,7 +42,7 @@ object VkWebVideoParser {
             val url = normalizeVideoPageUrl(item.optString("url")) ?: continue
             if (!seen.add(url)) continue
             val title = item.optString("title")
-                .replace(Regex("""\\s+"""), " ")
+                .replace(Regex("""\s+"""), " ")
                 .trim()
                 .take(180)
                 .ifBlank { "Видео VK" }
@@ -70,7 +70,7 @@ object VkWebVideoParser {
         val path = url.encodedPath
         val videoLink = mediaPath.matches(path) ||
             (path == "/video" && (
-                url.queryParameter("z")?.matches(Regex("""^(?:video|clip)-?\\d+_\\d+.*$""")) == true
+                url.queryParameter("z")?.matches(Regex("""^(?:video|clip)-?\d+_\d+.*$""")) == true
             ))
         if (!videoLink) return null
         // Do not retain tracking parameters from page markup.
@@ -78,7 +78,7 @@ object VkWebVideoParser {
             if (path == "/video") {
                 // VK uses z=video<ID> for some search results. Keep only this identifier.
                 url.queryParameter("z")?.let { z ->
-                    val id = Regex("""^(?:video|clip)-?\\d+_\\d+""").find(z)?.value
+                    val id = Regex("""^(?:video|clip)-?\d+_\d+""").find(z)?.value
                         ?: return null
                     clean.toHttpUrlOrNull()!!.newBuilder()
                         .addQueryParameter("z", id).build().toString()
