@@ -47,3 +47,33 @@
 Сессия сохраняется средствами VK ID SDK, а не отдельным хранилищем приложения. При запуске она считывается и обновляется через SDK. Кнопка «Выйти из VK» вызывает официальный `logout`, а не скрывает экран. Для видео токен передаётся в тело HTTPS POST; он не должен попадать в query URL и логи. Если API возвращает код 5, доступна кнопка обновления сессии. **Авторизация в VK ID не гарантирует, что токен имеет разрешение на VK API `video.search`.**
 
 В настройках VK ID необходимо зарегистрировать Android package `dev.vernal.vkplayer` и отпечаток подписи APK. Debug APK из CI и локальная сборка могут иметь разные отпечатки. Для VK-входа создавайте сборку с соответствующей конфигурацией и зарегистрированным отпечатком; не передавайте секреты в открытый репозиторий.
+
+## Подписанный release APK (для себя и знакомых)
+
+Для установки обновлений поверх предыдущих версий и корректной регистрации VK ID нужен **один постоянный ключ подписи**. CI всегда собирает debug APK без VK ID-секретов; подписанный релиз создаётся только после настройки секретов GitHub, **только на `push main` или ручном запуске**, не для pull request.
+
+1. На своём компьютере с установленным JDK создайте ключ, сохраните резервную копию **вне репозитория**:
+
+   ```powershell
+   keytool -genkeypair -v -keystore vk-player-release.p12 -storetype PKCS12 -alias vkplayer -keyalg RSA -keysize 3072 -validity 10000
+   ```
+
+2. Узнайте SHA-1 и SHA-256 отпечатки:
+
+   ```powershell
+   keytool -list -v -keystore vk-player-release.p12 -alias vkplayer
+   ```
+
+3. В кабинете VK ID зарегистрируйте Android package `dev.vernal.vkplayer` и соответствующий отпечаток сертификата (по требованиям кабинета).
+4. В GitHub → **Settings → Secrets and variables → Actions** создайте секреты:
+   - `VKID_CLIENT_ID` — идентификатор VK ID-приложения.
+   - `VKID_CLIENT_SECRET` — реквизит VK ID, не публикуйте в чате.
+   - `ANDROID_KEYSTORE_BASE64` — Base64 всего файла `.p12`. В PowerShell: `[Convert]::ToBase64String([IO.File]::ReadAllBytes((Resolve-Path .\vk-player-release.p12).Path))`
+   - `ANDROID_KEYSTORE_PASSWORD` — пароль хранилища.
+   - `ANDROID_KEY_ALIAS` — `vkplayer`.
+   - `ANDROID_KEY_PASSWORD` — пароль ключа.
+5. Запустите workflow `Android APK`. После успеха скачайте artifact `vk-player-release-apk`, распакуйте ZIP и установите `app-release.apk`.
+
+**Важно:** никогда не публикуйте файл подписи или Base64-код ключа. Утрата keystore делает обновление поверх установленного подписанного APK невозможным без переустановки. Любые client secret, включённые в Android APK, потенциально извлекаемы — не используйте их в качестве серверных секретов.
+
+Для авторизации VK в CI сейчас требуются все шесть секретов. Без них debug APK работает как локальный медиаплеер, но VK ID в нём отключён.

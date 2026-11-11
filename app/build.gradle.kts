@@ -16,6 +16,14 @@ val configured = vkClientId.isNotBlank() && vkClientSecret.isNotBlank()
 val effectiveId = vkClientId.ifBlank { "0" }
 val effectiveSecret = vkClientSecret.ifBlank { "not-configured" }
 
+val releaseStoreFile = System.getenv("ANDROID_SIGNING_STORE_FILE")
+val releaseStorePassword = System.getenv("ANDROID_SIGNING_STORE_PASSWORD")
+val releaseKeyAlias = System.getenv("ANDROID_SIGNING_KEY_ALIAS")
+val releaseKeyPassword = System.getenv("ANDROID_SIGNING_KEY_PASSWORD")
+val hasReleaseSigning = listOf(
+    releaseStoreFile, releaseStorePassword, releaseKeyAlias, releaseKeyPassword
+).all { !it.isNullOrBlank() }
+
 android {
     namespace = "dev.vernal.vkplayer"
     compileSdk = 35
@@ -34,6 +42,26 @@ android {
         manifestPlaceholders["VKIDRedirectScheme"] = "vk$effectiveId"
 
         buildConfigField("boolean", "VK_AUTH_CONFIGURED", configured.toString())
+    }
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("stableRelease") {
+                storeFile = file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("stableRelease")
+            }
+            isMinifyEnabled = false
+        }
     }
 
     buildFeatures {

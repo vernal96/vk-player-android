@@ -21,13 +21,58 @@ jobs:
       - name: Install Android SDK 35
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
-      - name: Unit tests and debug APK
-        env:
-          VKID_CLIENT_ID: ${{ secrets.VKID_CLIENT_ID }}
-          VKID_CLIENT_SECRET: ${{ secrets.VKID_CLIENT_SECRET }}
+
+      - name: Unit tests and debug APK (no credentials)
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+
       - uses: actions/upload-artifact@v4
         with:
           name: vk-player-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      # Signing credentials never enter pull-request builds or GitHub logs.
+      - name: Prepare release signing key
+        id: signing
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          VK_CLIENT_ID: ${{ secrets.VKID_CLIENT_ID }}
+          VK_CLIENT_SECRET: ${{ secrets.VKID_CLIENT_SECRET }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" || -z "$KEYSTORE_PASSWORD" || -z "$KEY_ALIAS" || -z "$KEY_PASSWORD" || -z "$VK_CLIENT_ID" || -z "$VK_CLIENT_SECRET" ]]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "Release signing skipped: required secrets are not configured."
+            exit 0
+          fi
+          umask 077
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$RUNNER_TEMP/vk-player-release.jks"
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: Assemble signed release APK with VK ID
+        if: steps.signing.outputs.enabled == 'true'
+        env:
+          VKID_CLIENT_ID: ${{ secrets.VKID_CLIENT_ID }}
+          VKID_CLIENT_SECRET: ${{ secrets.VKID_CLIENT_SECRET }}
+          ANDROID_SIGNING_STORE_FILE: ${{ runner.temp }}/vk-player-release.jks
+          ANDROID_SIGNING_STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_SIGNING_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_SIGNING_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew --no-daemon :app:assembleRelease
+
+      - name: Upload signed release APK
+        if: steps.signing.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vk-player-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
+      - name: Remove temporary signing material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/vk-player-release.jks"
