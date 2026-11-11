@@ -27,9 +27,12 @@ data class VideoSearchPage(val items: List<VkVideo>, val totalCount: Int)
 
 class VkApiException(val apiCode: Int) : IOException(
     when (apiCode) {
+        3 -> "VK не распознал метод video.search (код 3)."
         5 -> "Токен VK недействителен или истёк. Обновите сессию VK."
         6 -> "VK ограничил частоту запросов. Повторите поиск позже."
-        15, 27 -> "VK не разрешает доступ к видео с этим токеном."
+        7, 15, 27 -> "VK не разрешает доступ к видео с этим токеном (код $apiCode)."
+        1051 -> "Метод video.search недоступен для текущего типа токена VK ID (код 1051). " +
+            "Можно воспользоваться поиском на официальном сайте VK Видео."
         else -> "VK API отклонил запрос (код $apiCode)."
     }
 )
@@ -113,4 +116,16 @@ class VkVideoRepository(
             return VideoSearchPage(videos, response.optInt("count", videos.size).coerceAtLeast(videos.size))
         }
     }
+}
+
+/**
+ * VK's public video search webpage is a fallback when video.search is
+ * unavailable for the VK ID profile type. No VK API token is included.
+ */
+fun vkPublicVideoSearchUrl(query: String): String {
+    require(query.isNotBlank()) { "Введите название видео." }
+    return "https://vk.com/video".toHttpUrl().newBuilder()
+        .addQueryParameter("q", query.trim())
+        .build()
+        .toString()
 }

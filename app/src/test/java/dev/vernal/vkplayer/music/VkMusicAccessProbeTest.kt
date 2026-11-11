@@ -18,6 +18,13 @@ class VkMusicAccessProbeTest {
     }
 
     @Test
+    fun code3IsNotExplainedAsMissingPermission() {
+        val text = describeMusicProbeDenial(3)
+        assertTrue(text.contains("неизвестный метод"))
+        assertFalse(text.contains("требует отдельного разрешения"))
+    }
+
+    @Test
     fun detectsLibraryCountAndOptionalStream() {
         val result = VkMusicAccessProbe.parse(JSONObject("""
             {"response": {"count": 183, "items": [{"id": 4, "url": "https://host/audio"}]}}

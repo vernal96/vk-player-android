@@ -48,6 +48,24 @@ class VkVideoRepositoryTest {
     }
 
     @Test
+    fun error1051ExplainsProfileTypeRatherThanTokenExpiration() {
+        val error = assertThrows(VkApiException::class.java) {
+            VkVideoRepository.parseSearchResponse(JSONObject("""
+                {"error":{"error_code":1051,"error_msg":"Method is not available for this profile type"}}
+            """))
+        }
+        assertTrue(error.message!!.contains("тип"))
+        assertFalse(error.message!!.contains("истёк"))
+    }
+
+    @Test
+    fun publicSearchLinkEncodesQueryWithoutTokens() {
+        val url = vkPublicVideoSearchUrl("  кот & пёс  ")
+        assertEquals("https://vk.com/video?q=%D0%BA%D0%BE%D1%82%20%26%20%D0%BF%D1%91%D1%81", url)
+        assertFalse(url.contains("access_token"))
+    }
+
+    @Test
     fun vkApiErrorDoesNotExposeServerDetails() {
         val e = assertThrows(VkApiException::class.java) {
             VkVideoRepository.parseSearchResponse(JSONObject("""

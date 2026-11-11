@@ -64,3 +64,15 @@ class VkMusicAccessProbe(
         }
     }
 }
+
+
+/** Explain the exact VK API error without implying that changing scope always solves it. */
+fun describeMusicProbeDenial(code: Int): String = when (code) {
+    3 -> "VK API вернул код 3: неизвестный метод audio.get. " +
+        "Метод отсутствует или недоступен в текущем API. Изменение прав VK ID не гарантирует доступ."
+    5 -> "VK API вернул код 5: ошибка авторизации. Проверьте сессию VK."
+    7, 15, 201 -> "VK API отклонил доступ к аудиозаписям (код $code). " +
+        "Проверьте права приложения, но доступ может быть закрыт самой платформой."
+    1051 -> "VK API вернул код 1051: метод недоступен текущему типу токена или профиля приложения."
+    else -> "VK API отклонил запрос audio.get (код $code). Возможности этого метода не подтверждены."
+}

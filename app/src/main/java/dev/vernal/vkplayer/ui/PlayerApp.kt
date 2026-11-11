@@ -84,11 +84,13 @@ import dev.vernal.vkplayer.music.LocalAudioLibrary
 import dev.vernal.vkplayer.music.LocalTrack
 import dev.vernal.vkplayer.music.VkMusicAccessProbe
 import dev.vernal.vkplayer.music.VkMusicProbeResult
+import dev.vernal.vkplayer.music.describeMusicProbeDenial
 import dev.vernal.vkplayer.playback.PlaybackService
 import dev.vernal.vkplayer.video.VkVideo
 import dev.vernal.vkplayer.video.VkVideoRepository
 import dev.vernal.vkplayer.video.VkApiException
 import dev.vernal.vkplayer.video.isTrustedPlayerUrl
+import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import android.webkit.WebResourceRequest
 import kotlinx.coroutines.launch
 
@@ -219,8 +221,7 @@ private fun MusicTab(controller: MediaController?, accessToken: String?) {
                                         "URL потока в ответе нет."
                                     }
                             is VkMusicProbeResult.Denied ->
-                                "VK ограничил доступ к audio.get (код ${result.code}). " +
-                                    "Это не ошибка плеера; доступ к музыке требует отдельного разрешения."
+                                describeMusicProbeDenial(result.code)
                         }
                     } catch (_: Exception) {
                         probeResult = "Не удалось проверить аудио API. Проверьте подключение к интернету."
@@ -331,6 +332,8 @@ private fun VideoTab(
     var page by remember { mutableStateOf(0) }
     var totalCount by remember { mutableStateOf(0) }
     var requiresRefresh by remember { mutableStateOf(false) }
+    var apiSearchBlocked by remember { mutableStateOf(false) }
+    var browserError by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<VkVideo?>(null) }
     val repo = remember { VkVideoRepository() }
     val scope = rememberCoroutineScope()
@@ -342,11 +345,13 @@ private fun VideoTab(
         page = 0
         totalCount = 0
         requiresRefresh = false
+        apiSearchBlocked = false
+        browserError = null
         error = null
     }
 
     fun searchPage(targetPage: Int) {
-        if (accessToken == null || query.isBlank() || loading) return
+        if (accessToken == null || query.isBlank() || loading || apiSearchBlocked) return
         scope.launch {
             loading = true
             error = null
@@ -359,6 +364,7 @@ private fun VideoTab(
             } catch (e: VkApiException) {
                 error = e.message
                 requiresRefresh = e.apiCode == 5
+                if (e.apiCode == 1051 || e.apiCode == 3) apiSearchBlocked = true
             } catch (e: Exception) {
                 error = e.message ?: "Неизвестная ошибка VK API."
             } finally {
@@ -380,12 +386,12 @@ private fun VideoTab(
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         Spacer(Modifier.height(14.dp))
         if (accessToken == null) {
-            Text("Для поиска требуется VK ID.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
+            Text("Для поиска через API требуется VK ID. Поиск на сайте VK доступен и без входа в наше приложение.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
                 Text(if (BuildConfig.VK_AUTH_CONFIGURED) "Войти через VK" else "VK ID не настроен")
             }
-            return@Column
         }
         OutlinedTextField(
             value = query,
@@ -396,23 +402,45 @@ private fun VideoTab(
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
-                if (query.isNotBlank() && !loading) {
+                if (query.isNotBlank() && !loading && !apiSearchBlocked && accessToken != null) {
                     searchPage(0)
                 }
             }),
         )
         Spacer(Modifier.height(10.dp))
         Button(
-            enabled = query.isNotBlank() && !loading,
+            enabled = accessToken != null && query.isNotBlank() && !loading && !apiSearchBlocked,
+            onClick = { searchPage(0) },
+        ) { Text("Поиск через VK API") }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(
+            enabled = query.isNotBlank(),
             onClick = {
-                searchPage(0)
+                val url = vkPublicVideoSearchUrl(query)
+                try {
+                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                        .addCategory(Intent.CATEGORY_BROWSABLE))
+                    browserError = null
+                } catch (_: android.content.ActivityNotFoundException) {
+                    browserError = "На устройстве не найден браузер для открытия VK Видео."
+                }
             },
-        ) { Text("Найти видео") }
+        ) { Text("Искать на сайте VK Видео") }
+        Text("Откроется официальный сайт VK. Токен приложения ему не передаётся.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.bodySmall)
+        browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Spacer(Modifier.height(12.dp))
         if (loading) {
             CircularProgressIndicator()
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (apiSearchBlocked) {
+            Text("Этот тип токена VK не поддерживает используемый метод. " +
+                "Повторный вход в тот же аккаунт обычно не решает проблему.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall)
+        }
         if (requiresRefresh) {
             OutlinedButton(onClick = onRefreshSession, enabled = !authBusy) {
                 Text("Обновить сессию VK")
@@ -432,7 +460,7 @@ private fun VideoTab(
             }
         }
         if (!loading && videos.isEmpty() && error == null) {
-            Text("Введите запрос, чтобы найти видео.",
+            Text("Введите запрос для поиска на сайте VK или через API (если доступен).",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
