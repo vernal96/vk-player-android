@@ -24,7 +24,6 @@ import dev.vernal.vkplayer.video.VkWebVideo
 import dev.vernal.vkplayer.video.VkWebVideoParser
 import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
 import dev.vernal.vkplayer.video.isVkVideoSearchPageUrl
-import dev.vernal.vkplayer.video.vkStandaloneVideoSearchUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import org.json.JSONObject
 
@@ -65,8 +64,8 @@ fun VkVideoSearchWorker(
     var lastMoreRequest by remember { mutableIntStateOf(0) }
     var epoch by remember { mutableIntStateOf(0) }
     var correctionAttempted by remember { mutableStateOf(false) }
-    var alternateTried by remember { mutableStateOf(false) }
     var foundAny by remember { mutableStateOf(false) }
+    var rejectedWrongQuery by remember { mutableStateOf(false) }
     var disposed by remember { mutableStateOf(false) }
 
     fun isSearchPage(view: WebView): Boolean =
@@ -89,34 +88,56 @@ fun VkVideoSearchWorker(
         }
         view.evaluateJavascript(extractor) { raw ->
             if (disposed || browser !== view || epoch != currentEpoch) return@evaluateJavascript
-            val videos = VkWebVideoParser.fromJavascriptResult(raw)
-            if (videos.isNotEmpty()) {
-                foundAny = true
-                onItemsLatest(videos)
+            val snapshot = VkWebVideoParser.scanFromJavascriptResult(raw)
+            if (snapshot != null && snapshot.matchesRequestedQuery(query)) {
+                if (snapshot.videos.isNotEmpty()) {
+                    foundAny = true
+                    onItemsLatest(snapshot.videos)
+                }
+            } else if (snapshot != null) {
+                // Never show popular/recommended videos as search results if
+                // VK has displayed literal CP1251 escapes such as %EF%F3.
+                rejectedWrongQuery = true
             }
             if (finalScan) {
-                if (!foundAny && !alternateTried) {
-                    // VK uses two public site layouts. Try its standalone web
-                    // search once when the legacy route returns no DOM results.
-                    alternateTried = true
-                    correctionAttempted = false
-
-                    view.loadUrl(vkStandaloneVideoSearchUrl(query))
-                } else {
-                    if (!foundAny) {
-                        onErrorLatest("Веб-поиск не вернул карточки. Возможно, VK " +
-                            "требует отдельный вход или поменял разметку.")
-                    }
-                    onLoadingLatest(false)
+                if (!foundAny) {
+                    onErrorLatest(
+                        if (rejectedWrongQuery)
+                            "VK исказил поисковый запрос. Откройте веб-поиск " +
+                                "и проверьте значение в строке поиска."
+                        else
+                            "Не удалось прочитать результаты VK. " +
+                                "Можно открыть веб-поиск для проверки страницы."
+                    )
                 }
+                onLoadingLatest(false)
             }
         }
     }
 
     fun scheduleScans(view: WebView, currentEpoch: Int) {
-        listOf(800L, 2000L, 4100L, 7000L).forEachIndexed { index, delay ->
+        listOf(1300L, 3300L, 5800L, 9000L).forEachIndexed { index, delay ->
             handler.postDelayed({
                 scan(view, currentEpoch, index == 3)
+            }, delay)
+        }
+    }
+
+    fun advanceSearch(view: WebView, currentEpoch: Int) {
+        // VK's feed may need several intersection/scroll events before
+        // another batch is mounted. Capture the DOM between each attempt,
+        // even when the site's list is virtualized.
+        listOf(0L, 2000L, 4500L, 7500L).forEachIndexed { index, delay ->
+            handler.postDelayed({
+                if (disposed || browser !== view || epoch != currentEpoch) return@postDelayed
+                view.evaluateJavascript(nextPageScript) {
+                    if (disposed || browser !== view || epoch != currentEpoch) {
+                        return@evaluateJavascript
+                    }
+                    handler.postDelayed({
+                        scan(view, currentEpoch, finalScan = index == 3)
+                    }, 900L)
+                }
             }, delay)
         }
     }
@@ -179,7 +200,7 @@ fun VkVideoSearchWorker(
                             correctionAttempted = true
                             // The search form can mount *after* onPageFinished.
                             // Recheck a few times; the JS only acts on malformed values.
-                            listOf(900L, 1800L, 2900L).forEach { delay ->
+                            listOf(300L, 1700L, 3200L).forEach { delay ->
                                 handler.postDelayed({
                                     if (!disposed && browser === view && currentEpoch == epoch) {
                                         view.evaluateJavascript(correctQueryScript, null)
@@ -220,12 +241,7 @@ fun VkVideoSearchWorker(
             lastMoreRequest = requestMore
             onLoadingLatest(true)
             val currentEpoch = epoch
-            view.evaluateJavascript(nextPageScript) {
-                if (!disposed && browser === view && currentEpoch == epoch) {
-                    // Allow VK's lazy list to load before reading the DOM again.
-                    scheduleScans(view, currentEpoch)
-                }
-            }
+            advanceSearch(view, currentEpoch)
         }
     }
 }
