@@ -72,8 +72,9 @@ fun VkVideoSearchWorker(
     }
 
     fun scan(view: WebView, currentEpoch: Int, finalScan: Boolean) {
-        if (disposed || browser !== view || epoch != currentEpoch || !isSearchPage(view)) {
-            if (finalScan && !disposed) onLoadingLatest(false)
+        if (disposed || browser !== view || epoch != currentEpoch) return
+        if (!isSearchPage(view)) {
+            if (finalScan) onLoadingLatest(false)
             return
         }
         view.evaluateJavascript(extractor) { raw ->
@@ -145,11 +146,15 @@ fun VkVideoSearchWorker(
                         // with actual Unicode input once per search, if needed.
                         if (!correctionAttempted) {
                             correctionAttempted = true
-                            handler.postDelayed({
-                                if (!disposed && browser === view && currentEpoch == epoch) {
-                                    view.evaluateJavascript(correctQueryScript, null)
-                                }
-                            }, 900L)
+                            // The search form can mount *after* onPageFinished.
+                            // Recheck a few times; the JS only acts on malformed values.
+                            listOf(900L, 1800L, 2900L).forEach { delay ->
+                                handler.postDelayed({
+                                    if (!disposed && browser === view && currentEpoch == epoch) {
+                                        view.evaluateJavascript(correctQueryScript, null)
+                                    }
+                                }, delay)
+                            }
                         }
                         scheduleScans(view, currentEpoch)
                     }
