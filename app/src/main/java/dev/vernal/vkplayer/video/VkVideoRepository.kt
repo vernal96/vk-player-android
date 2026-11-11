@@ -2,9 +2,12 @@ package dev.vernal.vkplayer.video
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.FormBody
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 
@@ -17,58 +20,97 @@ data class VkVideo(
     val pageUrl: String,
 ) {
     val embeddedUrl: String?
-        get() = playerUrl?.takeIf { isTrustedPlayerUrl(it) }
+        get() = playerUrl?.takeIf(::isTrustedPlayerUrl)
 }
+
+data class VideoSearchPage(val items: List<VkVideo>, val totalCount: Int)
+
+class VkApiException(val apiCode: Int) : IOException(
+    when (apiCode) {
+        5 -> "Токен VK недействителен или истёк. Обновите сессию VK."
+        6 -> "VK ограничил частоту запросов. Повторите поиск позже."
+        15, 27 -> "VK не разрешает доступ к видео с этим токеном."
+        else -> "VK API отклонил запрос (код $apiCode)."
+    }
+)
 
 fun isTrustedPlayerUrl(url: String): Boolean {
     val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return false
     return parsed.isHttps && parsed.host.lowercase() in setOf(
-        "vk.com", "www.vk.com", "vk.ru", "www.vk.ru", "vkvideo.ru", "www.vkvideo.ru"
+        "vk.com", "www.vk.com", "vk.ru", "www.vk.ru",
+        "vkvideo.ru", "www.vkvideo.ru"
     )
 }
 
+/**
+ * This is the documented video.search method, not an unofficial media endpoint.
+ * OAuth access token goes in POST body so it is not written into URL-based logs.
+ * Availability depends on granted scopes and VK platform policies.
+ */
 class VkVideoRepository(
     private val client: OkHttpClient = OkHttpClient(),
+    private val endpoint: HttpUrl = "https://api.vk.com/method/video.search".toHttpUrl(),
 ) {
-    suspend fun search(token: String, query: String): List<VkVideo> = withContext(Dispatchers.IO) {
-        require(query.isNotBlank()) { "Введите название видео." }
-        val url = "https://api.vk.com/method/video.search".toHttpUrl().newBuilder()
-            .addQueryParameter("q", query.trim())
-            .addQueryParameter("count", "30")
-            .addQueryParameter("adult", "0")
-            .addQueryParameter("access_token", token)
-            .addQueryParameter("v", "5.199")
-            .build()
-        val request = Request.Builder().url(url).get().build()
-        client.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-            val json = JSONObject(response.body?.string().orEmpty())
-            val apiError = json.optJSONObject("error")
-            if (apiError != null) {
-                val message = apiError.optString("error_msg", "VK API недоступен")
-                throw IOException("VK API: $message (код ${apiError.optInt("error_code")})")
+    suspend fun search(token: String, query: String, page: Int = 0): VideoSearchPage =
+        withContext(Dispatchers.IO) {
+            require(query.isNotBlank()) { "Введите название видео." }
+            require(page >= 0) { "Некорректный номер страницы." }
+            require(token.isNotBlank()) { "Необходимо войти через VK." }
+
+            val body = FormBody.Builder()
+                .add("q", query.trim().take(200))
+                .add("count", PAGE_SIZE.toString())
+                .add("offset", (page.toLong() * PAGE_SIZE).toString())
+                .add("adult", "0")
+                .add("access_token", token)
+                .add("v", "5.199")
+                .build()
+            val request = Request.Builder().url(endpoint).post(body).build()
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw IOException("VK API недоступен: HTTP ${response.code}.")
+                }
+                val json = try {
+                    JSONObject(response.body?.string().orEmpty())
+                } catch (_: JSONException) {
+                    throw IOException("VK вернул некорректный ответ.")
+                }
+                parseSearchResponse(json)
             }
-            val items = json.optJSONObject("response")?.optJSONArray("items")
-                ?: return@withContext emptyList()
-            (0 until items.length()).mapNotNull { index ->
+        }
+
+    companion object {
+        const val PAGE_SIZE = 20
+
+        internal fun parseSearchResponse(json: JSONObject): VideoSearchPage {
+            json.optJSONObject("error")?.let { error ->
+                throw VkApiException(error.optInt("error_code", -1))
+            }
+            val response = json.optJSONObject("response")
+                ?: throw IOException("В ответе VK отсутствует раздел видео.")
+            val items = response.optJSONArray("items")
+                ?: throw IOException("В ответе VK отсутствует список видео.")
+            val videos = (0 until items.length()).mapNotNull { index ->
                 val item = items.optJSONObject(index) ?: return@mapNotNull null
                 val ownerId = item.optLong("owner_id")
                 val id = item.optLong("id")
                 if (id == 0L) return@mapNotNull null
-                val image = item.optJSONArray("image")
-                val thumbnail = image?.let { images ->
-                    (0 until images.length()).mapNotNull { images.optJSONObject(it) }
+
+                val images = item.optJSONArray("image")
+                val thumbnail = images?.let { list ->
+                    (0 until list.length()).mapNotNull { list.optJSONObject(it) }
                         .maxByOrNull { it.optInt("width", 0) }?.optString("url")
                 }
                 VkVideo(
                     id = "${ownerId}_$id",
-                    title = item.optString("title", "Без названия"),
-                    durationSeconds = item.optInt("duration"),
+                    title = item.optString("title").ifBlank { "Без названия" },
+                    durationSeconds = item.optInt("duration").coerceAtLeast(0),
                     thumbnail = thumbnail,
-                    playerUrl = item.optString("player").takeIf { it.startsWith("https://") },
+                    playerUrl = item.optString("player").takeIf(::isTrustedPlayerUrl),
                     pageUrl = "https://vk.com/video${ownerId}_$id",
                 )
             }
+            return VideoSearchPage(videos, response.optInt("count", videos.size).coerceAtLeast(videos.size))
         }
     }
 }

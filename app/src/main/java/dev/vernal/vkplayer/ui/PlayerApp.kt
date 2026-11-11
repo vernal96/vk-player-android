@@ -85,6 +85,9 @@ import dev.vernal.vkplayer.music.LocalTrack
 import dev.vernal.vkplayer.playback.PlaybackService
 import dev.vernal.vkplayer.video.VkVideo
 import dev.vernal.vkplayer.video.VkVideoRepository
+import dev.vernal.vkplayer.video.VkApiException
+import dev.vernal.vkplayer.video.isTrustedPlayerUrl
+import android.webkit.WebResourceRequest
 import kotlinx.coroutines.launch
 
 private enum class Tab { MUSIC, VIDEO, SETTINGS }
@@ -93,8 +96,11 @@ private enum class Tab { MUSIC, VIDEO, SETTINGS }
 @Composable
 fun PlayerApp(
     accessToken: String?,
+    accountName: String?,
     authError: String?,
+    authBusy: Boolean,
     onLogin: () -> Unit,
+    onRefreshSession: () -> Unit,
     onLogout: () -> Unit,
 ) {
     val context = LocalContext.current
@@ -148,8 +154,8 @@ fun PlayerApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.MUSIC -> MusicTab(mediaController)
-                Tab.VIDEO -> VideoTab(accessToken, onLogin)
-                Tab.SETTINGS -> AccountTab(accessToken, authError, onLogin, onLogout)
+                Tab.VIDEO -> VideoTab(accessToken, onLogin, onRefreshSession, authBusy)
+                Tab.SETTINGS -> AccountTab(accessToken, accountName, authError, authBusy, onLogin, onLogout)
             }
         }
     }
@@ -272,11 +278,19 @@ private fun playTrack(controller: MediaController?, tracks: List<LocalTrack>, in
 }
 
 @Composable
-private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
+private fun VideoTab(
+    accessToken: String?,
+    onLogin: () -> Unit,
+    onRefreshSession: () -> Unit,
+    authBusy: Boolean,
+) {
     var query by rememberSaveable { mutableStateOf("") }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var videos by remember { mutableStateOf<List<VkVideo>>(emptyList()) }
+    var page by remember { mutableStateOf(0) }
+    var totalCount by remember { mutableStateOf(0) }
+    var requiresRefresh by remember { mutableStateOf(false) }
     var selected by remember { mutableStateOf<VkVideo?>(null) }
     val repo = remember { VkVideoRepository() }
     val scope = rememberCoroutineScope()
@@ -285,7 +299,32 @@ private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
     LaunchedEffect(accessToken) {
         videos = emptyList()
         selected = null
+        page = 0
+        totalCount = 0
+        requiresRefresh = false
         error = null
+    }
+
+    fun searchPage(targetPage: Int) {
+        if (accessToken == null || query.isBlank() || loading) return
+        scope.launch {
+            loading = true
+            error = null
+            requiresRefresh = false
+            try {
+                val result = repo.search(accessToken, query, targetPage)
+                videos = result.items
+                totalCount = result.totalCount
+                page = targetPage
+            } catch (e: VkApiException) {
+                error = e.message
+                requiresRefresh = e.apiCode == 5
+            } catch (e: Exception) {
+                error = e.message ?: "Неизвестная ошибка VK API."
+            } finally {
+                loading = false
+            }
+        }
     }
 
     if (selected != null) {
@@ -303,7 +342,7 @@ private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
         if (accessToken == null) {
             Text("Для поиска требуется VK ID.", color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(12.dp))
-            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED) {
+            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
                 Text(if (BuildConfig.VK_AUTH_CONFIGURED) "Войти через VK" else "VK ID не настроен")
             }
             return@Column
@@ -318,17 +357,7 @@ private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = {
                 if (query.isNotBlank() && !loading) {
-                    scope.launch {
-                        loading = true
-                        error = null
-                        try {
-                            videos = repo.search(accessToken, query)
-                        } catch (e: Exception) {
-                            error = e.message ?: "Неизвестная ошибка VK API."
-                        } finally {
-                            loading = false
-                        }
-                    }
+                    searchPage(0)
                 }
             }),
         )
@@ -336,17 +365,7 @@ private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
         Button(
             enabled = query.isNotBlank() && !loading,
             onClick = {
-                scope.launch {
-                    loading = true
-                    error = null
-                    try {
-                        videos = repo.search(accessToken, query)
-                    } catch (e: Exception) {
-                        error = e.message ?: "Неизвестная ошибка VK API."
-                    } finally {
-                        loading = false
-                    }
-                }
+                searchPage(0)
             },
         ) { Text("Найти видео") }
         Spacer(Modifier.height(12.dp))
@@ -354,6 +373,24 @@ private fun VideoTab(accessToken: String?, onLogin: () -> Unit) {
             CircularProgressIndicator()
         }
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (requiresRefresh) {
+            OutlinedButton(onClick = onRefreshSession, enabled = !authBusy) {
+                Text("Обновить сессию VK")
+            }
+        }
+        if (totalCount > 0 && !loading && error == null) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(onClick = { searchPage(page - 1) }, enabled = page > 0) {
+                    Text("Назад")
+                }
+                Text("  ${page + 1} / ${(totalCount + 19) / 20}  ",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                OutlinedButton(onClick = { searchPage(page + 1) },
+                    enabled = (page + 1) * 20 < totalCount) {
+                    Text("Далее")
+                }
+            }
+        }
         if (!loading && videos.isEmpty() && error == null) {
             Text("Введите запрос, чтобы найти видео.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -410,7 +447,15 @@ private fun VideoDetail(video: VkVideo, onBack: () -> Unit) {
                         settings.domStorageEnabled = true
                         settings.mediaPlaybackRequiresUserGesture = true
                         webChromeClient = WebChromeClient()
-                        webViewClient = WebViewClient()
+                        webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(
+                                view: WebView,
+                                request: WebResourceRequest,
+                            ): Boolean {
+                                return request.isForMainFrame &&
+                                    !isTrustedPlayerUrl(request.url.toString())
+                            }
+                        }
                         loadUrl(embeddedUrl)
                     }
                 },
@@ -437,7 +482,9 @@ private fun VideoDetail(video: VkVideo, onBack: () -> Unit) {
 @Composable
 private fun AccountTab(
     accessToken: String?,
+    accountName: String?,
     authError: String?,
+    authBusy: Boolean,
     onLogin: () -> Unit,
     onLogout: () -> Unit,
 ) {
@@ -446,15 +493,15 @@ private fun AccountTab(
         Spacer(Modifier.height(12.dp))
         Text(
             if (accessToken == null) "Вы не вошли в VK"
-            else "Вход выполнен. Токен хранится только в памяти приложения.",
+            else "Вход выполнен${accountName?.let { ": $it" } ?: ""}. Сессию хранит VK ID SDK.",
         )
         Spacer(Modifier.height(16.dp))
         if (accessToken == null) {
-            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED) {
+            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
                 Text("Войти через VK")
             }
         } else {
-            FilledTonalButton(onClick = onLogout) { Text("Завершить сеанс в приложении") }
+            FilledTonalButton(onClick = onLogout, enabled = !authBusy) { Text("Выйти из VK") }
         }
         if (!BuildConfig.VK_AUTH_CONFIGURED) {
             Spacer(Modifier.height(16.dp))
