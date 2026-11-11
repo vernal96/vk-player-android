@@ -1,26 +1,60 @@
 (function (expected) {
-  // VK may rewrite a Cyrillic query through legacy page encoding. A WebView
-  // query is always originally constructed as UTF-8; restore the actual
-  // Unicode value in the *visible search field* when the page mangles it.
-  const search = Array.from(document.querySelectorAll('input')).find(input =>
+  // Correct the visible web search field if VK turns real Cyrillic into
+  // encoded legacy bytes such as "%EF%F3%F7". No private APIs are used.
+  const inputs = Array.from(document.querySelectorAll(
+    'input[type="search"], input[name="q"], input[placeholder]'
+  ));
+  const field = inputs.find(input =>
     input.type === 'search' || input.name === 'q' ||
-    /поиск|search/i.test(input.placeholder || '')
+    /поиск|найти|search/i.test(input.placeholder || '')
   );
-  if (!search || !search.value || search.value.trim() === expected) return false;
-  const value = search.value.trim();
-  if (value.toLowerCase() === expected.toLowerCase()) return false;
-  const isEscaped = /%[0-9a-f]{2}/i.test(value);
-  const isMojibake = /[\u00c0-\u00ff]{2}/.test(value) && /[\u0400-\u04ff]/.test(expected);
-  if (!isEscaped && !isMojibake) return false;
-  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
-  setter.call(search, expected);
-  search.dispatchEvent(new Event('input', { bubbles: true }));
-  search.dispatchEvent(new Event('change', { bubbles: true }));
-  // Submit through the site's own interaction, rather than hand-building
-  // an undocumented URL or attempting to decode the original percent escapes.
-  search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter',
-    keyCode: 13, which: 13, bubbles: true }));
-  search.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter',
-    keyCode: 13, which: 13, bubbles: true }));
-  return true;
+  if (!field) return 'no-field';
+  if ((field.value || '').trim().toLocaleLowerCase() ===
+      expected.trim().toLocaleLowerCase()) return 'already-correct';
+
+  // We own the original user's Unicode query; do not guess conversions
+  // between Windows-1251 and UTF-8 for arbitrary web content.
+  if (!expected.trim()) return 'empty-query';
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLInputElement.prototype, 'value'
+  );
+  if (!descriptor || !descriptor.set) return 'no-setter';
+  field.focus();
+  descriptor.set.call(field, expected);
+  field.dispatchEvent(new InputEvent('input', {
+    bubbles: true, composed: true, data: expected, inputType: 'insertText'
+  }));
+  field.dispatchEvent(new Event('change', { bubbles: true }));
+
+  // The old implementation sent synthetic Enter key events. Most sites do
+  // not treat those as a real submission. Use the page's actual search form.
+  const form = field.form || field.closest('form');
+  if (form) {
+    if (typeof form.requestSubmit === 'function') {
+      const submitButton = form.querySelector('button[type="submit"], input[type="submit"]');
+      if (submitButton) form.requestSubmit(submitButton);
+      else form.requestSubmit();
+      return 'form-submitted';
+    }
+    const submitButton = form.querySelector('button[type="submit"], input[type="submit"]');
+    if (submitButton) {
+      submitButton.click();
+      return 'button-clicked';
+    }
+    form.submit();
+    return 'form-submitted';
+  }
+  const parent = field.closest('[role="search"], [class*="Search"], [class*="search"], header');
+  const button = parent && Array.from(parent.querySelectorAll('button')).find(node =>
+    /поиск|найти|search/i.test(
+      [node.getAttribute('aria-label'), node.getAttribute('title'), node.textContent]
+        .filter(Boolean).join(' ')
+    )
+  );
+  if (button) {
+    button.click();
+    return 'button-clicked';
+  }
+  // Site-specific live search may react to input events alone.
+  return 'field-updated';
 })(__EXPECTED_QUERY_JSON__)

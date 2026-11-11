@@ -33,5 +33,21 @@
       duration: duration.slice(0, 18)
     });
   }
-  return JSON.stringify(results);
+  // Read only the visible query text and URL parameter. Do NOT touch
+  // cookies, VK ID storage, authenticated requests, or video streams.
+  const inputs = Array.from(document.querySelectorAll('input[type="search"], input[name="q"], input[placeholder]'));
+  const field = inputs.find(input =>
+    input.type === 'search' || input.name === 'q' ||
+    /поиск|найти|search/i.test(input.placeholder || '')
+  );
+  const displayed = field ? (field.value || '').trim().slice(0, 250) : '';
+  let urlQuery = '';
+  try {
+    urlQuery = (new URL(location.href)).searchParams.get('q') || '';
+  } catch (_) {}
+  return JSON.stringify({
+    cards: results,
+    searchValue: displayed,
+    urlQuery: urlQuery.slice(0, 250)
+  });
 })()
