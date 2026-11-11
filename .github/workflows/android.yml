@@ -22,6 +22,9 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests and debug APK
+        env:
+          VKID_CLIENT_ID: ${{ secrets.VKID_CLIENT_ID }}
+          VKID_CLIENT_SECRET: ${{ secrets.VKID_CLIENT_SECRET }}
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v4
         with:
