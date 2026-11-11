@@ -6,6 +6,37 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 class VkWebVideoParserTest {
+
+    @Test
+    fun searchSnapshotRejectsEscapedCp1251Query() {
+        val payload = JSONObject().put("searchValue", "%EF%F3%F7%EA%EE%E2")
+            .put("urlQuery", "пучков")
+            .put("cards", JSONArray().put(JSONObject()
+                .put("url", "https://vkvideo.ru/video-12_34")
+                .put("title", "Не тот результат")))
+        val raw = JSONObject.quote(payload.toString())
+        val scan = VkWebVideoParser.scanFromJavascriptResult(raw)!!
+        assertEquals(1, scan.videos.size)
+        assertFalse(scan.matchesRequestedQuery("пучков"))
+    }
+
+    @Test
+    fun searchSnapshotAcceptsCyrillicFromVisibleField() {
+        val payload = JSONObject().put("searchValue", "Пучков")
+            .put("urlQuery", "пучков")
+            .put("cards", JSONArray())
+        val scan = VkWebVideoParser.scanFromJavascriptResult(JSONObject.quote(payload.toString()))!!
+        assertTrue(scan.matchesRequestedQuery("пучков"))
+        assertFalse(scan.matchesRequestedQuery("другое"))
+    }
+
+    @Test
+    fun searchSnapshotRequiresKnownSearchContext() {
+        val payload = JSONObject().put("cards", JSONArray())
+        val scan = VkWebVideoParser.scanFromJavascriptResult(JSONObject.quote(payload.toString()))!!
+        assertFalse(scan.matchesRequestedQuery("пучков"))
+    }
+
     @Test
     fun mergingNewPagesAvoidsDuplicatesAndUpdatesMissingMetadata() {
         val first = listOf(

@@ -125,8 +125,10 @@ class VkVideoRepository(
 fun vkPublicVideoSearchUrl(query: String): String {
     val clean = java.text.Normalizer.normalize(query.trim(), java.text.Normalizer.Form.NFC)
     require(clean.isNotBlank()) { "Введите название видео." }
-    return "https://vk.com/video".toHttpUrl().newBuilder()
-        // OkHttp's addQueryParameter encodes Unicode in UTF-8; do not pre-encode.
+    // The newer VK Video website accepts a Unicode q parameter on its root
+    // route. Avoid the legacy vk.com/video search which may rewrite Cyrillic
+    // using percent escapes associated with Windows-1251.
+    return "https://vkvideo.ru/".toHttpUrl().newBuilder()
         .addQueryParameter("q", clean)
         .build()
         .toString()
@@ -150,14 +152,7 @@ fun isTrustedVkWebsiteUrl(url: String): Boolean {
 }
 
 /** Actual current browser routes of VK's public video search. */
-fun vkStandaloneVideoSearchUrl(query: String): String {
-    val clean = java.text.Normalizer.normalize(query.trim(), java.text.Normalizer.Form.NFC)
-    require(clean.isNotBlank()) { "Введите название видео." }
-    return "https://vkvideo.ru/".toHttpUrl().newBuilder()
-        .addQueryParameter("q", clean)
-        .build()
-        .toString()
-}
+fun vkStandaloneVideoSearchUrl(query: String): String = vkPublicVideoSearchUrl(query)
 
 /**
  * VKVideo can render search at its root "/" (q query), whereas legacy VK

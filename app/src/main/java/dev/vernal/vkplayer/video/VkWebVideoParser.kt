@@ -24,16 +24,55 @@ object VkWebVideoParser {
      * The JS expression itself returns JSON.stringify(array), so we decode both layers.
      */
     fun fromJavascriptResult(value: String): List<VkWebVideo> {
-        if (value == "null" || value.length > 900_000) return emptyList()
-        return try {
-            val json = JSONTokener(value).nextValue() as? String ?: return emptyList()
-            fromJsonArray(json)
-        } catch (_: Exception) {
-            emptyList()
+        return scanFromJavascriptResult(value)?.videos ?: emptyList()
+    }
+
+    data class WebVideoScan(
+        val videos: List<VkWebVideo>,
+        val displayedQuery: String?,
+        val urlQuery: String?,
+    ) {
+        /** Search-result trust is checked before presenting the cards. */
+        fun matchesRequestedQuery(requested: String): Boolean {
+            val expected = java.text.Normalizer.normalize(
+                requested.trim(), java.text.Normalizer.Form.NFC
+            )
+            val actual = displayedQuery?.takeIf { it.isNotBlank() }
+                ?: urlQuery?.takeIf { it.isNotBlank() }
+                ?: return false
+            // Never accept literal percent escapes like %EF%F3 as a match
+            // for real Cyrillic. We want the site to have searched for the
+            // requested Unicode string, not for its encoded representation.
+            return java.text.Normalizer.normalize(
+                actual.trim(), java.text.Normalizer.Form.NFC
+            ).equals(expected, ignoreCase = true)
         }
     }
 
-    fun fromJsonArray(json: String): List<VkWebVideo> {
+    fun scanFromJavascriptResult(value: String): WebVideoScan? {
+        if (value == "null" || value.length > 900_000) return null
+        return try {
+            val json = JSONTokener(value).nextValue() as? String ?: return null
+            val payload = JSONTokener(json).nextValue()
+            when (payload) {
+                is JSONArray -> WebVideoScan(parseItems(payload), null, null)
+                is org.json.JSONObject -> {
+                    val cards = payload.optJSONArray("cards") ?: JSONArray()
+                    val field = payload.optString("searchValue").takeIf { it.isNotBlank() }
+                    val urlQuery = payload.optString("urlQuery").takeIf { it.isNotBlank() }
+                    WebVideoScan(parseItems(cards), field, urlQuery)
+                }
+                else -> null
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun fromJsonArray(json: String): List<VkWebVideo> =
+        parseItems(JSONArray(json))
+
+    private fun parseItems(array: JSONArray): List<VkWebVideo> {
         val array = JSONArray(json)
         val seen = HashSet<String>()
         val videos = ArrayList<VkWebVideo>()
