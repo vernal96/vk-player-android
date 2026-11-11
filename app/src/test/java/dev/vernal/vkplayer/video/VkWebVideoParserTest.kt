@@ -49,6 +49,28 @@ class VkWebVideoParserTest {
     }
 
     @Test
+    fun landingPageTextAloneDoesNotProveSearchWasSubmitted() {
+        val landing = JSONObject().put("searchValue", "пучков")
+            .put("pagePath", "/").put("siteHost", "vkvideo.ru")
+            .put("cards", JSONArray())
+        val snapshot = VkWebVideoParser.scanFromJavascriptResult(
+            JSONObject.quote(landing.toString())
+        )!!
+        assertFalse(snapshot.matchesRequestedQuery("пучков"))
+    }
+
+    @Test
+    fun urlAndSearchFieldMustBothAgree() {
+        val changed = JSONObject().put("searchValue", "%EF%F3")
+            .put("urlQuery", "пучков").put("pagePath", "/")
+            .put("cards", JSONArray())
+        val snapshot = VkWebVideoParser.scanFromJavascriptResult(
+            JSONObject.quote(changed.toString())
+        )!!
+        assertFalse(snapshot.matchesRequestedQuery("пучков"))
+    }
+
+    @Test
     fun searchSnapshotRequiresKnownSearchContext() {
         val payload = JSONObject().put("cards", JSONArray())
         val scan = VkWebVideoParser.scanFromJavascriptResult(JSONObject.quote(payload.toString()))!!

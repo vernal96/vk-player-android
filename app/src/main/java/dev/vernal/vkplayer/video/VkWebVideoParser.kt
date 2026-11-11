@@ -50,15 +50,23 @@ object VkWebVideoParser {
             val expected = java.text.Normalizer.normalize(
                 requested.trim(), java.text.Normalizer.Form.NFC
             )
-            val actual = displayedQuery?.takeIf { it.isNotBlank() }
-                ?: urlQuery?.takeIf { it.isNotBlank() }
-                ?: return false
-            // Never accept literal percent escapes like %EF%F3 as a match
-            // for real Cyrillic. We want the site to have searched for the
-            // requested Unicode string, not for its encoded representation.
-            return java.text.Normalizer.normalize(
-                actual.trim(), java.text.Normalizer.Form.NFC
-            ).equals(expected, ignoreCase = true)
+            fun matches(value: String): Boolean =
+                java.text.Normalizer.normalize(
+                    value.trim(), java.text.Normalizer.Form.NFC
+                ).equals(expected, ignoreCase = true)
+
+            val field = displayedQuery?.takeIf { it.isNotBlank() }
+            val inUrl = urlQuery?.takeIf { it.isNotBlank() }
+
+            // If VK's URL or visible search field disagrees with the user,
+            // don't pass unrelated popular videos off as search results.
+            if (field != null && !matches(field)) return false
+            if (inUrl != null && !matches(inUrl)) return false
+
+            // A value typed into the search box on the home page alone is
+            // insufficient: submission may not have happened yet.
+            return inUrl != null ||
+                (pagePath?.startsWith("/search") == true && field != null)
         }
     }
 
