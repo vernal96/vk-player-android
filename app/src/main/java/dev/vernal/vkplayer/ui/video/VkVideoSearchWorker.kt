@@ -1,0 +1,195 @@
+package dev.vernal.vkplayer.ui.video
+
+import android.os.Handler
+import android.os.Looper
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
+import dev.vernal.vkplayer.video.VkWebVideo
+import dev.vernal.vkplayer.video.VkWebVideoParser
+import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
+import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
+import org.json.JSONObject
+
+/**
+ * Loads an official VK video search page in a single persistent WebView, scans
+ * the DOM after dynamic rendering, and scrolls it when the native list nears
+ * its end. No cookies, private API calls, or media URLs are extracted.
+ *
+ * This WebView is not a streaming/player service and is removed when the tab
+ * leaves composition. The callback data consists only of page metadata.
+ */
+@Composable
+fun VkVideoSearchWorker(
+    query: String,
+    requestMore: Int,
+    onItems: (List<VkWebVideo>) -> Unit,
+    onLoading: (Boolean) -> Unit,
+    onError: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val onItemsLatest by rememberUpdatedState(onItems)
+    val onLoadingLatest by rememberUpdatedState(onLoading)
+    val onErrorLatest by rememberUpdatedState(onError)
+    val extractor = remember(context) {
+        context.assets.open("vk_video_extract.js").bufferedReader().use { it.readText() }
+    }
+    val nextPageScript = remember(context) {
+        context.assets.open("vk_video_next.js").bufferedReader().use { it.readText() }
+    }
+    val correctQueryScript = remember(context, query) {
+        val source = context.assets.open("vk_video_correct_query.js")
+            .bufferedReader().use { it.readText() }
+        source.replace("__EXPECTED_QUERY_JSON__", JSONObject.quote(query))
+    }
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var browser by remember { mutableStateOf<WebView?>(null) }
+    var lastMoreRequest by remember { mutableIntStateOf(0) }
+    var epoch by remember { mutableIntStateOf(0) }
+    var correctionAttempted by remember { mutableStateOf(false) }
+    var disposed by remember { mutableStateOf(false) }
+
+    fun isSearchPage(view: WebView): Boolean {
+        val url = view.url ?: return false
+        if (!isTrustedVkWebsiteUrl(url)) return false
+        return url.contains("/video") || url.contains("/search")
+    }
+
+    fun scan(view: WebView, currentEpoch: Int, finalScan: Boolean) {
+        if (disposed || browser !== view || epoch != currentEpoch || !isSearchPage(view)) {
+            if (finalScan && !disposed) onLoadingLatest(false)
+            return
+        }
+        view.evaluateJavascript(extractor) { raw ->
+            if (disposed || browser !== view || epoch != currentEpoch) return@evaluateJavascript
+            val videos = VkWebVideoParser.fromJavascriptResult(raw)
+            if (videos.isNotEmpty()) onItemsLatest(videos)
+            if (finalScan) onLoadingLatest(false)
+        }
+    }
+
+    fun scheduleScans(view: WebView, currentEpoch: Int) {
+        listOf(650L, 1600L, 3300L).forEachIndexed { index, delay ->
+            handler.postDelayed({
+                scan(view, currentEpoch, index == 2)
+            }, delay)
+        }
+    }
+
+    DisposableEffect(handler) {
+        disposed = false
+        onDispose {
+            disposed = true
+            epoch++
+            handler.removeCallbacksAndMessages(null)
+        }
+    }
+
+    AndroidView(
+        modifier = modifier,
+        factory = { ctx ->
+            WebView(ctx).apply {
+                settings.javaScriptEnabled = true
+                settings.domStorageEnabled = true
+                settings.allowFileAccess = false
+                settings.allowContentAccess = false
+                settings.javaScriptCanOpenWindowsAutomatically = false
+                settings.setSupportMultipleWindows(false)
+                settings.mediaPlaybackRequiresUserGesture = true
+                settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView,
+                        request: WebResourceRequest,
+                    ): Boolean {
+                        if (!request.isForMainFrame) return false
+                        return !isTrustedVkWebsiteUrl(request.url.toString())
+                    }
+
+                    override fun onPageStarted(
+                        view: WebView,
+                        url: String?,
+                        favicon: android.graphics.Bitmap?,
+                    ) {
+                        epoch++
+                        onLoadingLatest(true)
+                    }
+
+                    override fun onPageFinished(view: WebView, url: String?) {
+                        val currentEpoch = epoch
+                        if (!isSearchPage(view)) {
+                            onErrorLatest("Веб-страница VK не открыла выдачу. Проверьте авторизацию сайта.")
+                            onLoadingLatest(false)
+                            return
+                        }
+
+                        // Some VK page variants rewrite the input with legacy
+                        // percent escapes. Repair the displayed search field
+                        // with actual Unicode input once per search, if needed.
+                        if (!correctionAttempted) {
+                            correctionAttempted = true
+                            handler.postDelayed({
+                                if (!disposed && browser === view && currentEpoch == epoch) {
+                                    view.evaluateJavascript(correctQueryScript, null)
+                                }
+                            }, 900L)
+                        }
+                        scheduleScans(view, currentEpoch)
+                    }
+
+                    override fun onReceivedError(
+                        view: WebView,
+                        request: WebResourceRequest,
+                        error: WebResourceError,
+                    ) {
+                        if (request.isForMainFrame) {
+                            onErrorLatest("Не удалось открыть VK Видео. Проверьте подключение.")
+                            onLoadingLatest(false)
+                        }
+                    }
+                }
+                browser = this
+                loadUrl(vkPublicVideoSearchUrl(query))
+            }
+        },
+        onRelease = { view ->
+            handler.removeCallbacksAndMessages(null)
+            browser = null
+            view.stopLoading()
+            view.loadUrl("about:blank")
+            view.destroy()
+        },
+    )
+
+    LaunchedEffect(browser, requestMore) {
+        val view = browser
+        if (view != null && requestMore > lastMoreRequest && !disposed) {
+            lastMoreRequest = requestMore
+            onLoadingLatest(true)
+            val currentEpoch = epoch
+            view.evaluateJavascript(nextPageScript) {
+                if (!disposed && browser === view && currentEpoch == epoch) {
+                    // Allow VK's lazy list to load before reading the DOM again.
+                    scheduleScans(view, currentEpoch)
+                }
+            }
+        }
+    }
+}

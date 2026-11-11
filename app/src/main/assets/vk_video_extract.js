@@ -5,7 +5,7 @@
   const seen = new Set();
   const links = document.querySelectorAll('a[href]');
   for (const link of links) {
-    if (results.length >= 100) break;
+    if (results.length >= 300) break;
     let target;
     try { target = new URL(link.getAttribute('href'), document.baseURI); }
     catch (_) { continue; }

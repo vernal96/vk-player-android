@@ -24,7 +24,7 @@ object VkWebVideoParser {
      * The JS expression itself returns JSON.stringify(array), so we decode both layers.
      */
     fun fromJavascriptResult(value: String): List<VkWebVideo> {
-        if (value == "null" || value.length > 300_000) return emptyList()
+        if (value == "null" || value.length > 900_000) return emptyList()
         return try {
             val json = JSONTokener(value).nextValue() as? String ?: return emptyList()
             fromJsonArray(json)
@@ -37,7 +37,7 @@ object VkWebVideoParser {
         val array = JSONArray(json)
         val seen = HashSet<String>()
         val videos = ArrayList<VkWebVideo>()
-        for (i in 0 until minOf(array.length(), 120)) {
+        for (i in 0 until minOf(array.length(), 300)) {
             val item = array.optJSONObject(i) ?: continue
             val url = normalizeVideoPageUrl(item.optString("url")) ?: continue
             if (!seen.add(url)) continue
