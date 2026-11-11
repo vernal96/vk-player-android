@@ -92,6 +92,7 @@ import dev.vernal.vkplayer.video.VkApiException
 import dev.vernal.vkplayer.video.isTrustedPlayerUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import dev.vernal.vkplayer.ui.video.VkVideoBrowser
+import dev.vernal.vkplayer.video.VkWebVideo
 import android.webkit.WebResourceRequest
 import kotlinx.coroutines.launch
 
@@ -337,6 +338,8 @@ private fun VideoTab(
     var apiSearchBlocked by remember { mutableStateOf(false) }
     var browserError by remember { mutableStateOf<String?>(null) }
     var embeddedSearchUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var webResults by remember { mutableStateOf<List<VkWebVideo>>(emptyList()) }
+    var selectedWebVideo by remember { mutableStateOf<VkWebVideo?>(null) }
     var localVideoStatus by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<VkVideo?>(null) }
     val repo = remember { VkVideoRepository() }
@@ -403,11 +406,34 @@ private fun VideoTab(
         }
     }
 
+    if (selectedWebVideo != null) {
+        val video = selectedWebVideo!!
+        VkVideoBrowser(
+            url = video.pageUrl,
+            onClose = { selectedWebVideo = null },
+            onOpenExternally = {
+                try {
+                    context.startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse(video.pageUrl))
+                            .addCategory(Intent.CATEGORY_BROWSABLE)
+                    )
+                } catch (_: android.content.ActivityNotFoundException) {
+                    browserError = "На устройстве не найден браузер."
+                }
+            },
+        )
+        return
+    }
+
     if (embeddedSearchUrl != null) {
         val searchUrl = embeddedSearchUrl!!
         VkVideoBrowser(
             url = searchUrl,
             onClose = { embeddedSearchUrl = null },
+            onExtracted = { extracted ->
+                webResults = extracted
+                embeddedSearchUrl = null
+            },
             onOpenExternally = {
                 try {
                     context.startActivity(
@@ -524,11 +550,49 @@ private fun VideoTab(
                 }
             }
         }
-        if (!loading && videos.isEmpty() && error == null) {
-            Text("Введите запрос для поиска на сайте VK или через API (если доступен).",
+        if (webResults.isNotEmpty()) {
+            Text("С сайта VK · ${webResults.size} карточек",
+                style = MaterialTheme.typography.titleMedium)
+            Text("Ссылки и описания получены из видимой веб-страницы. " +
+                "Для просмотра откроется веб-плеер, а не прямой поток.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.height(6.dp))
+        } else if (!loading && videos.isEmpty() && error == null) {
+            Text("Откройте поиск внутри VK Player, дождитесь результатов " +
+                "и нажмите «Собрать карточки».",
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(webResults, key = { _, item -> item.pageUrl }) { _, item ->
+                Card(
+                    modifier = Modifier.fillMaxWidth().clickable { selectedWebVideo = item },
+                    shape = RoundedCornerShape(14.dp),
+                ) {
+                    Row(Modifier.fillMaxWidth().padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        AsyncImage(
+                            model = item.thumbnail,
+                            contentDescription = null,
+                            modifier = Modifier.size(width = 112.dp, height = 72.dp),
+                            contentScale = ContentScale.Crop,
+                        )
+                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                            Text(item.title, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
+                            item.duration?.let {
+                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        Icon(Icons.Default.PlayArrow, contentDescription = "Смотреть")
+                    }
+                }
+            }
+            if (videos.isNotEmpty()) {
+                item {
+                    Text("Через VK API", style = MaterialTheme.typography.titleMedium)
+                }
+            }
             itemsIndexed(videos, key = { _, video -> video.id }) { _, video ->
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { selected = video },

@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -30,9 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
+import dev.vernal.vkplayer.video.VkWebVideo
+import dev.vernal.vkplayer.video.VkWebVideoParser
 
 /**
  * Temporary, browser-based VK Video search.
@@ -45,11 +50,36 @@ fun VkVideoBrowser(
     url: String,
     onClose: () -> Unit,
     onOpenExternally: () -> Unit,
+    onExtracted: ((List<VkWebVideo>) -> Unit)? = null,
 ) {
     var webView by remember { mutableStateOf<WebView?>(null) }
     var loading by remember { mutableStateOf(true) }
     var canGoBack by remember { mutableStateOf(false) }
     var pageError by remember { mutableStateOf<String?>(null) }
+    var extractionMessage by remember { mutableStateOf<String?>(null) }
+    var extracting by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val extractionScript = remember(context) {
+        context.assets.open("vk_video_extract.js").bufferedReader().use { it.readText() }
+    }
+    fun extractVisibleCards() {
+        val view = webView ?: return
+        if (extracting) return
+        extracting = true
+        extractionMessage = null
+        // WebView evaluateJavascript is asynchronous and runs on the UI thread.
+        view.evaluateJavascript(extractionScript) { raw ->
+            extracting = false
+            val items = VkWebVideoParser.fromJavascriptResult(raw)
+            if (items.isEmpty()) {
+                extractionMessage = "Пока не удалось найти карточки. " +
+                    "Дождитесь результатов или прокрутите страницу и повторите."
+            } else {
+                extractionMessage = "Найдено карточек: ${items.size}"
+                onExtracted?.invoke(items)
+            }
+        }
+    }
 
     BackHandler {
         val view = webView
@@ -83,11 +113,20 @@ fun VkVideoBrowser(
                 modifier = Modifier.weight(1f),
                 style = MaterialTheme.typography.titleMedium,
             )
+            if (onExtracted != null) {
+                Button(onClick = { extractVisibleCards() }, enabled = !extracting && !loading) {
+                    Text(if (extracting) "Читаю..." else "Собрать карточки")
+                }
+            }
             IconButton(onClick = onOpenExternally) {
                 Icon(Icons.Default.OpenInNew, contentDescription = "Открыть в VK Видео")
             }
         }
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+        extractionMessage?.let { text ->
+            Text(text, Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                style = MaterialTheme.typography.bodySmall)
+        }
         pageError?.let { error ->
             Text(
                 error,
