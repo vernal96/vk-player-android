@@ -1,0 +1,17 @@
+# Android
+.gradle/
+build/
+**/build/
+local.properties
+*.iml
+.idea/
+.DS_Store
+/captures/
+.externalNativeBuild/
+.cxx/
+# Sensitive
+*.keystore
+*.jks
+*.p12
+secrets.properties
+*.env
