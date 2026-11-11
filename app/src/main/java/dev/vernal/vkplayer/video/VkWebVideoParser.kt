@@ -31,7 +31,20 @@ object VkWebVideoParser {
         val videos: List<VkWebVideo>,
         val displayedQuery: String?,
         val urlQuery: String?,
+        val siteHost: String? = null,
+        val pagePath: String? = null,
+        val searchInputFound: Boolean = false,
     ) {
+        fun safeDiagnostic(requested: String): String {
+            fun shown(input: String?): String =
+                input?.take(70)?.ifBlank { "пусто" } ?: "отсутствует"
+            val host = siteHost?.take(60) ?: "неизвестен"
+            val path = pagePath?.take(90) ?: "/"
+            return "Запрос: ${shown(requested)}. Сайт: $host$path. " +
+                "URL q: ${shown(urlQuery)}. Поле поиска: ${shown(displayedQuery)}. " +
+                "Поле найдено: ${if (searchInputFound) "да" else "нет"}."
+        }
+
         /** Search-result trust is checked before presenting the cards. */
         fun matchesRequestedQuery(requested: String): Boolean {
             val expected = java.text.Normalizer.normalize(
@@ -60,7 +73,12 @@ object VkWebVideoParser {
                     val cards = payload.optJSONArray("cards") ?: JSONArray()
                     val field = payload.optString("searchValue").takeIf { it.isNotBlank() }
                     val urlQuery = payload.optString("urlQuery").takeIf { it.isNotBlank() }
-                    WebVideoScan(parseItems(cards), field, urlQuery)
+                    WebVideoScan(
+                        parseItems(cards), field, urlQuery,
+                        siteHost = payload.optString("siteHost").takeIf { it.isNotBlank() },
+                        pagePath = payload.optString("pagePath").takeIf { it.isNotBlank() },
+                        searchInputFound = payload.optBoolean("searchInputFound", false),
+                    )
                 }
                 else -> null
             }

@@ -1,60 +1,55 @@
 (function (expected) {
-  // Correct the visible web search field if VK turns real Cyrillic into
-  // encoded legacy bytes such as "%EF%F3%F7". No private APIs are used.
-  const inputs = Array.from(document.querySelectorAll(
-    'input[type="search"], input[name="q"], input[placeholder]'
-  ));
-  const field = inputs.find(input =>
-    input.type === 'search' || input.name === 'q' ||
-    /поиск|найти|search/i.test(input.placeholder || '')
+  // Perform a real public website search using VK's own visible search form.
+  // The Android input is already Unicode; never convert it into CP1251.
+  const fields = Array.from(document.querySelectorAll('input'))
+    .filter(el => el.getClientRects().length > 0);
+  const search = fields.find(el => el.name === 'q' || el.type === 'search' ||
+    /поиск|найти|search/i.test(el.placeholder || '') ||
+    /поиск|найти|search/i.test(el.getAttribute('aria-label') || '')
   );
-  if (!field) return 'no-field';
-  if ((field.value || '').trim().toLocaleLowerCase() ===
-      expected.trim().toLocaleLowerCase()) return 'already-correct';
+  if (!search) return 'no-search-field';
 
-  // We own the original user's Unicode query; do not guess conversions
-  // between Windows-1251 and UTF-8 for arbitrary web content.
-  if (!expected.trim()) return 'empty-query';
-  const descriptor = Object.getOwnPropertyDescriptor(
-    HTMLInputElement.prototype, 'value'
-  );
-  if (!descriptor || !descriptor.set) return 'no-setter';
-  field.focus();
-  descriptor.set.call(field, expected);
-  field.dispatchEvent(new InputEvent('input', {
-    bubbles: true, composed: true, data: expected, inputType: 'insertText'
-  }));
-  field.dispatchEvent(new Event('change', { bubbles: true }));
+  let urlQuery = '';
+  try { urlQuery = new URL(location.href).searchParams.get('q') || ''; }
+  catch (_) {}
+  const exact = value => value.trim().toLocaleLowerCase() === expected.trim().toLocaleLowerCase();
+  if (exact(search.value) && exact(urlQuery)) return 'already-searching';
 
-  // The old implementation sent synthetic Enter key events. Most sites do
-  // not treat those as a real submission. Use the page's actual search form.
-  const form = field.form || field.closest('form');
+  if (!exact(search.value)) {
+    const descriptor = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (!descriptor || !descriptor.set) return 'no-setter';
+    search.focus();
+    descriptor.set.call(search, expected);
+    search.dispatchEvent(new InputEvent('input', {
+      bubbles: true, composed: true, data: expected, inputType: 'insertText'
+    }));
+    search.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+
+  const form = search.form || search.closest('form');
   if (form) {
+    form.acceptCharset = 'UTF-8';
     if (typeof form.requestSubmit === 'function') {
-      const submitButton = form.querySelector('button[type="submit"], input[type="submit"]');
-      if (submitButton) form.requestSubmit(submitButton);
+      const button = form.querySelector('button[type="submit"], input[type="submit"]');
+      if (button) form.requestSubmit(button);
       else form.requestSubmit();
       return 'form-submitted';
     }
-    const submitButton = form.querySelector('button[type="submit"], input[type="submit"]');
-    if (submitButton) {
-      submitButton.click();
-      return 'button-clicked';
-    }
+    const button = form.querySelector('button[type="submit"], input[type="submit"]');
+    if (button) { button.click(); return 'button-clicked'; }
     form.submit();
     return 'form-submitted';
   }
-  const parent = field.closest('[role="search"], [class*="Search"], [class*="search"], header');
-  const button = parent && Array.from(parent.querySelectorAll('button')).find(node =>
-    /поиск|найти|search/i.test(
-      [node.getAttribute('aria-label'), node.getAttribute('title'), node.textContent]
-        .filter(Boolean).join(' ')
-    )
+
+  const container = search.closest('[role="search"], header, [class*="Search"], [class*="search"]') ||
+    search.parentElement;
+  const button = container && Array.from(container.querySelectorAll('button')).find(b =>
+    /поиск|найти|search/i.test([b.textContent, b.title, b.getAttribute('aria-label')]
+      .filter(Boolean).join(' ')) ||
+    b.querySelector('svg')
   );
-  if (button) {
-    button.click();
-    return 'button-clicked';
-  }
-  // Site-specific live search may react to input events alone.
+  if (button) { button.click(); return 'button-clicked'; }
+
+  // The site's live-search implementation may react to the input event.
   return 'field-updated';
 })(__EXPECTED_QUERY_JSON__)

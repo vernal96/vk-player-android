@@ -8,6 +8,24 @@ import org.json.JSONObject
 class VkWebVideoParserTest {
 
     @Test
+    fun diagnosticsShowOnlySearchContext() {
+        val payload = JSONObject()
+            .put("searchValue", "%EF%F3%F7")
+            .put("urlQuery", "пучков")
+            .put("siteHost", "vkvideo.ru")
+            .put("pagePath", "/")
+            .put("searchInputFound", true)
+            .put("cards", JSONArray())
+        val scan = VkWebVideoParser.scanFromJavascriptResult(
+            JSONObject.quote(payload.toString())
+        )!!
+        val summary = scan.safeDiagnostic("пучков")
+        assertTrue(summary.contains("vkvideo.ru/"))
+        assertTrue(summary.contains("%EF%F3%F7"))
+        assertTrue(summary.contains("URL q: пучков"))
+    }
+
+    @Test
     fun searchSnapshotRejectsEscapedCp1251Query() {
         val payload = JSONObject().put("searchValue", "%EF%F3%F7%EA%EE%E2")
             .put("urlQuery", "пучков")

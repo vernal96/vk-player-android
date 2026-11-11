@@ -35,10 +35,12 @@
   }
   // Read only the visible query text and URL parameter. Do NOT touch
   // cookies, VK ID storage, authenticated requests, or video streams.
-  const inputs = Array.from(document.querySelectorAll('input[type="search"], input[name="q"], input[placeholder]'));
+  const inputs = Array.from(document.querySelectorAll('input'))
+    .filter(input => input.getClientRects().length > 0);
   const field = inputs.find(input =>
-    input.type === 'search' || input.name === 'q' ||
-    /поиск|найти|search/i.test(input.placeholder || '')
+    input.name === 'q' || input.type === 'search' ||
+    /поиск|найти|search/i.test(input.placeholder || '') ||
+    /поиск|найти|search/i.test(input.getAttribute('aria-label') || '')
   );
   const displayed = field ? (field.value || '').trim().slice(0, 250) : '';
   let urlQuery = '';
@@ -48,6 +50,9 @@
   return JSON.stringify({
     cards: results,
     searchValue: displayed,
-    urlQuery: urlQuery.slice(0, 250)
+    urlQuery: urlQuery.slice(0, 250),
+    pagePath: location.pathname.slice(0, 100),
+    siteHost: location.hostname.slice(0, 70),
+    searchInputFound: !!field
   });
 })()
