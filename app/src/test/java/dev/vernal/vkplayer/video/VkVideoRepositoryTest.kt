@@ -71,6 +71,24 @@ class VkVideoRepositoryTest {
     }
 
     @Test
+    fun recognizesVkvideoRootSearchButRejectsUnrelatedPages() {
+        assertTrue(isVkVideoSearchPageUrl("https://vkvideo.ru/?q=%D0%BF%D1%83%D1%87%D0%BA%D0%BE%D0%B2"))
+        assertTrue(isVkVideoSearchPageUrl("https://vkvideo.ru/"))
+        assertTrue(isVkVideoSearchPageUrl("https://vk.com/video?q=music"))
+        assertFalse(isVkVideoSearchPageUrl("https://id.vk.ru/auth"))
+        assertFalse(isVkVideoSearchPageUrl("https://vk.com/feed"))
+        assertFalse(isVkVideoSearchPageUrl("http://vkvideo.ru/?q=music"))
+        assertFalse(isVkVideoSearchPageUrl("https://vkvideo.ru.evil.example/?q=music"))
+    }
+
+    @Test
+    fun vkvideoStandaloneSearchUsesUtf8() {
+        val url = vkStandaloneVideoSearchUrl("пучков")
+        assertEquals("https://vkvideo.ru/?q=%D0%BF%D1%83%D1%87%D0%BA%D0%BE%D0%B2", url)
+        assertEquals("пучков", url.toHttpUrl().queryParameter("q"))
+    }
+
+    @Test
     fun russianSearchQueryIsEncodedAsUtf8AndNotCp1251() {
         val url = vkPublicVideoSearchUrl("пучков")
         assertEquals("https://vk.com/video?q=%D0%BF%D1%83%D1%87%D0%BA%D0%BE%D0%B2", url)

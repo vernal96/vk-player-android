@@ -148,3 +148,33 @@ fun isTrustedVkWebsiteUrl(url: String): Boolean {
         "login.vk.com", "login.vk.ru",
     )
 }
+
+/** Actual current browser routes of VK's public video search. */
+fun vkStandaloneVideoSearchUrl(query: String): String {
+    val clean = java.text.Normalizer.normalize(query.trim(), java.text.Normalizer.Form.NFC)
+    require(clean.isNotBlank()) { "Введите название видео." }
+    return "https://vkvideo.ru/".toHttpUrl().newBuilder()
+        .addQueryParameter("q", clean)
+        .build()
+        .toString()
+}
+
+/**
+ * VKVideo can render search at its root "/" (q query), whereas legacy VK
+ * uses "/video" or "/search". Do not reject a known VKVideo route just
+ * because the path doesn't contain /video.
+ */
+fun isVkVideoSearchPageUrl(url: String): Boolean {
+    val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return false
+    if (!parsed.isHttps) return false
+    val path = parsed.encodedPath
+    return when (parsed.host.lowercase()) {
+        "vkvideo.ru", "www.vkvideo.ru", "m.vkvideo.ru" ->
+            path == "/" || path.startsWith("/video") || path.startsWith("/search")
+        "vk.com", "www.vk.com", "m.vk.com",
+        "vk.ru", "www.vk.ru", "m.vk.ru" ->
+            path.startsWith("/video") || path.startsWith("/search") ||
+                (path == "/" && parsed.queryParameter("q") != null)
+        else -> false
+    }
+}

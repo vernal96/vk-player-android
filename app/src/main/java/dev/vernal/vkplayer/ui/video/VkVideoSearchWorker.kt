@@ -23,6 +23,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import dev.vernal.vkplayer.video.VkWebVideo
 import dev.vernal.vkplayer.video.VkWebVideoParser
 import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
+import dev.vernal.vkplayer.video.isVkVideoSearchPageUrl
+import dev.vernal.vkplayer.video.vkStandaloneVideoSearchUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import org.json.JSONObject
 
@@ -63,32 +65,58 @@ fun VkVideoSearchWorker(
     var lastMoreRequest by remember { mutableIntStateOf(0) }
     var epoch by remember { mutableIntStateOf(0) }
     var correctionAttempted by remember { mutableStateOf(false) }
+    var alternateTried by remember { mutableStateOf(false) }
+    var foundAny by remember { mutableStateOf(false) }
     var disposed by remember { mutableStateOf(false) }
 
-    fun isSearchPage(view: WebView): Boolean {
-        val url = view.url ?: return false
-        if (!isTrustedVkWebsiteUrl(url)) return false
-        return url.contains("/video") || url.contains("/search")
-    }
+    fun isSearchPage(view: WebView): Boolean =
+        view.url?.let(::isVkVideoSearchPageUrl) == true
 
     fun scan(view: WebView, currentEpoch: Int, finalScan: Boolean) {
         if (disposed || browser !== view || epoch != currentEpoch) return
         if (!isSearchPage(view)) {
-            if (finalScan) onLoadingLatest(false)
+            if (finalScan) {
+                val current = view.url.orEmpty()
+                if (isTrustedVkWebsiteUrl(current)) {
+                    onErrorLatest("VK перенаправил поиск на другую страницу. " +
+                        "Откройте веб-поиск, чтобы проверить адрес или войти на сайте.")
+                } else {
+                    onErrorLatest("VK открыл неизвестный адрес вместо страницы поиска.")
+                }
+                onLoadingLatest(false)
+            }
             return
         }
         view.evaluateJavascript(extractor) { raw ->
             if (disposed || browser !== view || epoch != currentEpoch) return@evaluateJavascript
             val videos = VkWebVideoParser.fromJavascriptResult(raw)
-            if (videos.isNotEmpty()) onItemsLatest(videos)
-            if (finalScan) onLoadingLatest(false)
+            if (videos.isNotEmpty()) {
+                foundAny = true
+                onItemsLatest(videos)
+            }
+            if (finalScan) {
+                if (!foundAny && !alternateTried) {
+                    // VK uses two public site layouts. Try its standalone web
+                    // search once when the legacy route returns no DOM results.
+                    alternateTried = true
+                    correctionAttempted = false
+
+                    view.loadUrl(vkStandaloneVideoSearchUrl(query))
+                } else {
+                    if (!foundAny) {
+                        onErrorLatest("Веб-поиск не вернул карточки. Возможно, VK " +
+                            "требует отдельный вход или поменял разметку.")
+                    }
+                    onLoadingLatest(false)
+                }
+            }
         }
     }
 
     fun scheduleScans(view: WebView, currentEpoch: Int) {
-        listOf(650L, 1600L, 3300L).forEachIndexed { index, delay ->
+        listOf(800L, 2000L, 4100L, 7000L).forEachIndexed { index, delay ->
             handler.postDelayed({
-                scan(view, currentEpoch, index == 2)
+                scan(view, currentEpoch, index == 3)
             }, delay)
         }
     }
@@ -135,8 +163,11 @@ fun VkVideoSearchWorker(
 
                     override fun onPageFinished(view: WebView, url: String?) {
                         val currentEpoch = epoch
-                        if (!isSearchPage(view)) {
-                            onErrorLatest("Веб-страница VK не открыла выдачу. Проверьте авторизацию сайта.")
+                        // A trusted VKVideo root URL is a valid search route.
+                        // For other VK redirects, still scan after dynamic
+                        // rendering before reporting that no results appeared.
+                        if (!isTrustedVkWebsiteUrl(view.url.orEmpty())) {
+                            onErrorLatest("Страница поиска перешла на неизвестный адрес.")
                             onLoadingLatest(false)
                             return
                         }

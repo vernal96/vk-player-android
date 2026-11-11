@@ -53,6 +53,7 @@ import coil.compose.AsyncImage
 import dev.vernal.vkplayer.video.VkWebVideo
 import dev.vernal.vkplayer.video.mergeWebVideoResults
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
+import dev.vernal.vkplayer.video.vkStandaloneVideoSearchUrl
 import kotlinx.coroutines.flow.collectLatest
 
 /**
@@ -71,6 +72,7 @@ fun VideoSearchTab() {
     var lastLoadRequestedForSize by remember { mutableIntStateOf(-1) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<VkWebVideo?>(null) }
+    var showWebFallback by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
 
     fun search() {
@@ -79,6 +81,7 @@ fun VideoSearchTab() {
         items = emptyList()
         loadError = null
         selected = null
+        showWebFallback = false
         isLoading = true
         lastLoadRequestedForSize = -1
         loadMoreRequests = 0
@@ -192,12 +195,38 @@ fun VideoSearchTab() {
                     }
                 } else if (items.isEmpty() && activeQuery != null) {
                     item("empty") {
-                        Text(
-                            loadError ?: "Карточки пока не найдены. Возможно, VK изменил страницу.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        Column(Modifier.fillMaxWidth()) {
+                            Text(
+                                loadError?.takeIf { it.isNotBlank() }
+                                    ?: "Карточки пока не найдены. Возможно, VK изменил страницу.",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            androidx.compose.material3.OutlinedButton(
+                                onClick = { showWebFallback = true },
+                            ) {
+                                Text("Открыть веб-поиск VK")
+                            }
+                        }
                     }
                 }
+            }
+        }
+
+        val fallbackQuery = activeQuery
+        if (showWebFallback && fallbackQuery != null) {
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
+                VkVideoBrowser(
+                    url = vkStandaloneVideoSearchUrl(fallbackQuery),
+                    onClose = { showWebFallback = false },
+                    onExtracted = { collected ->
+                        items = mergeWebVideoResults(items, collected)
+                        showWebFallback = false
+                        loadError = null
+                    },
+                    onOpenExternally = {
+                        openExternally(vkStandaloneVideoSearchUrl(fallbackQuery))
+                    },
+                )
             }
         }
 
