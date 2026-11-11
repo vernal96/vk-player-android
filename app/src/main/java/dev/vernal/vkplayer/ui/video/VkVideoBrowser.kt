@@ -32,7 +32,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.vernal.vkplayer.video.isTrustedPlayerUrl
+import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
 
 /**
  * Temporary, browser-based VK Video search.
@@ -116,7 +116,7 @@ fun VkVideoBrowser(
                             request: WebResourceRequest,
                         ): Boolean {
                             if (!request.isForMainFrame) return false
-                            return !isTrustedPlayerUrl(request.url.toString())
+                            return !isTrustedVkWebsiteUrl(request.url.toString())
                         }
 
                         override fun onPageStarted(

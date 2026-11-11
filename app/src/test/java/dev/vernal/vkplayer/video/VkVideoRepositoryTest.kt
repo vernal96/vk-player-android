@@ -20,6 +20,18 @@ class VkVideoRepositoryTest {
     }
 
     @Test
+    fun websiteAllowsOnlyExactVkAndIdentityHosts() {
+        assertTrue(isTrustedVkWebsiteUrl("https://m.vkvideo.ru/video"))
+        assertTrue(isTrustedVkWebsiteUrl("https://m.vk.com/video"))
+        assertTrue(isTrustedVkWebsiteUrl("https://id.vk.ru/auth"))
+        assertTrue(isTrustedVkWebsiteUrl("https://login.vk.com/"))
+        assertFalse(isTrustedVkWebsiteUrl("http://id.vk.ru/auth"))
+        assertFalse(isTrustedVkWebsiteUrl("https://id.vk.ru.evil.example/"))
+        assertFalse(isTrustedVkWebsiteUrl("https://vk.com.evil.example/"))
+        assertFalse(isTrustedVkWebsiteUrl("intent://video"))
+    }
+
+    @Test
     fun parsePageReturnsOnlyValidEntriesAndLargestThumbnail() {
         val json = JSONObject("""
           {

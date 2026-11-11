@@ -129,3 +129,20 @@ fun vkPublicVideoSearchUrl(query: String): String {
         .build()
         .toString()
 }
+
+/**
+ * Whitelisted navigation hosts for the temporary in-app VK Video website.
+ * Includes official mobile site and VK ID login redirects. This is intentionally
+ * separate from player URL validation and never trusts wildcard subdomains.
+ */
+fun isTrustedVkWebsiteUrl(url: String): Boolean {
+    val parsed = runCatching { url.toHttpUrl() }.getOrNull() ?: return false
+    if (!parsed.isHttps) return false
+    return parsed.host.lowercase() in setOf(
+        "vk.com", "www.vk.com", "m.vk.com",
+        "vk.ru", "www.vk.ru", "m.vk.ru",
+        "vkvideo.ru", "www.vkvideo.ru", "m.vkvideo.ru",
+        "id.vk.ru", "id.vk.com",
+        "login.vk.com", "login.vk.ru",
+    )
+}
