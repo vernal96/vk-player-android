@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -83,6 +84,7 @@ import dev.vernal.vkplayer.music.describeMusicProbeDenial
 import dev.vernal.vkplayer.playback.PlaybackService
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import dev.vernal.vkplayer.ui.video.VkVideoBrowser
+import dev.vernal.vkplayer.ui.video.VideoSearchTab
 import dev.vernal.vkplayer.video.VkWebVideo
 import kotlinx.coroutines.launch
 
@@ -113,6 +115,16 @@ fun PlayerApp(
             mediaController = null
             MediaController.releaseFuture(future)
         }
+    }
+
+    if (accessToken == null) {
+        LoginGate(
+            configured = BuildConfig.VK_AUTH_CONFIGURED,
+            error = authError,
+            busy = authBusy,
+            onLogin = onLogin,
+        )
+        return
     }
 
     Scaffold(
@@ -152,8 +164,41 @@ fun PlayerApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.MUSIC -> MusicTab(mediaController, accessToken)
-                Tab.VIDEO -> VideoTab()
+                Tab.VIDEO -> VideoSearchTab()
                 Tab.SETTINGS -> AccountTab(accessToken, accountName, authError, authBusy, onLogin, onLogout)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoginGate(
+    configured: Boolean,
+    error: String?,
+    busy: Boolean,
+    onLogin: () -> Unit,
+) {
+    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text("VK Player", style = MaterialTheme.typography.headlineLarge,
+                fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(12.dp))
+            Text(
+                if (configured) "Войдите через VK ID, чтобы продолжить."
+                else "VK ID не настроен в этой сборке.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(22.dp))
+            Button(onClick = onLogin, enabled = configured && !busy) {
+                Text("Войти через VK")
+            }
+            if (busy) {
+                Spacer(Modifier.height(16.dp))
+                CircularProgressIndicator()
+            }
+            error?.let {
+                Spacer(Modifier.height(12.dp))
+                Text(it, color = MaterialTheme.colorScheme.error)
             }
         }
     }
@@ -310,108 +355,6 @@ private fun playTrack(controller: MediaController?, tracks: List<LocalTrack>, in
     controller.setMediaItems(items, index, 0L)
     controller.prepare()
     controller.play()
-}
-
-@Composable
-private fun VideoTab() {
-    val context = LocalContext.current
-    var query by rememberSaveable { mutableStateOf("") }
-    var searchUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var results by remember { mutableStateOf<List<VkWebVideo>>(emptyList()) }
-    var selected by remember { mutableStateOf<VkWebVideo?>(null) }
-
-    fun openExternally(url: String) {
-        runCatching {
-            context.startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
-            )
-        }
-    }
-
-    fun search() {
-        if (query.isBlank()) return
-        selected = null
-        results = emptyList()
-        searchUrl = vkPublicVideoSearchUrl(query)
-    }
-
-    selected?.let { video ->
-        VkVideoBrowser(
-            url = video.pageUrl,
-            onClose = { selected = null },
-            onOpenExternally = { openExternally(video.pageUrl) },
-        )
-        return
-    }
-
-    searchUrl?.let { url ->
-        VkVideoBrowser(
-            url = url,
-            onClose = { searchUrl = null },
-            onExtracted = { extracted ->
-                results = extracted
-                searchUrl = null
-            },
-            onOpenExternally = { openExternally(url) },
-        )
-        return
-    }
-
-    Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
-    ) {
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            label = { Text("Поиск VK Видео") },
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            trailingIcon = {
-                IconButton(onClick = { search() }, enabled = query.isNotBlank()) {
-                    Icon(Icons.Default.Search, contentDescription = "Найти")
-                }
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = { search() }),
-        )
-        Spacer(Modifier.height(10.dp))
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            itemsIndexed(results, key = { _, video -> video.pageUrl }) { _, video ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { selected = video },
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AsyncImage(
-                            model = video.thumbnail,
-                            contentDescription = null,
-                            modifier = Modifier.size(width = 112.dp, height = 72.dp),
-                            contentScale = ContentScale.Crop,
-                        )
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(
-                                text = video.title,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            video.duration?.let {
-                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Смотреть")
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable

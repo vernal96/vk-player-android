@@ -123,9 +123,11 @@ class VkVideoRepository(
  * unavailable for the VK ID profile type. No VK API token is included.
  */
 fun vkPublicVideoSearchUrl(query: String): String {
-    require(query.isNotBlank()) { "Введите название видео." }
+    val clean = java.text.Normalizer.normalize(query.trim(), java.text.Normalizer.Form.NFC)
+    require(clean.isNotBlank()) { "Введите название видео." }
     return "https://vk.com/video".toHttpUrl().newBuilder()
-        .addQueryParameter("q", query.trim())
+        // OkHttp's addQueryParameter encodes Unicode in UTF-8; do not pre-encode.
+        .addQueryParameter("q", clean)
         .build()
         .toString()
 }

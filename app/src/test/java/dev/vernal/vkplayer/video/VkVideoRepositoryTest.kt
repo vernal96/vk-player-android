@@ -71,6 +71,14 @@ class VkVideoRepositoryTest {
     }
 
     @Test
+    fun russianSearchQueryIsEncodedAsUtf8AndNotCp1251() {
+        val url = vkPublicVideoSearchUrl("пучков")
+        assertEquals("https://vk.com/video?q=%D0%BF%D1%83%D1%87%D0%BA%D0%BE%D0%B2", url)
+        assertEquals("пучков", url.toHttpUrl().queryParameter("q"))
+        assertFalse(url.contains("%EF%F3"))
+    }
+
+    @Test
     fun publicSearchLinkEncodesQueryWithoutTokens() {
         val url = vkPublicVideoSearchUrl("  кот & пёс  ")
         assertEquals("https://vk.com/video?q=%D0%BA%D0%BE%D1%82%20%26%20%D0%BF%D1%91%D1%81", url)
