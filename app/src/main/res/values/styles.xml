@@ -1,1 +1,1 @@
-<resources><style name="Theme.VkPlayer" parent="android:style/Theme.Material.Light.NoActionBar"><item name="android:statusBarColor">#10121A</item><item name="android:navigationBarColor">#10121A</item><item name="android:windowLightStatusBar">false</item></style></resources>
+<resources><style name="Theme.VkPlayer" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:statusBarColor">#10121A</item><item name="android:navigationBarColor">#10121A</item><item name="android:windowLightStatusBar">false</item></style></resources>

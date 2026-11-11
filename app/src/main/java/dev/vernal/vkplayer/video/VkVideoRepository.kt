@@ -61,7 +61,7 @@ class VkVideoRepository(
                         .maxByOrNull { it.optInt("width", 0) }?.optString("url")
                 }
                 VkVideo(
-                    id = "$ownerId_$id",
+                    id = "${ownerId}_$id",
                     title = item.optString("title", "Без названия"),
                     durationSeconds = item.optInt("duration"),
                     thumbnail = thumbnail,
