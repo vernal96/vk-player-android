@@ -25,6 +25,24 @@
       (node.textContent || '').trim().toLowerCase()
     ) && node.getBoundingClientRect().width > 0
   );
-  if (more) more.click();
-  return moved;
+  if (more) {
+    more.click();
+    return 'more-button';
+  }
+  // Some layouts use real page navigation rather than infinite scroll.
+  // Follow only an explicit next-page link on an official VK domain.
+  const anchor = document.querySelector('a[rel="next"], a[aria-label="Следующая страница"]');
+  if (anchor) {
+    try {
+      const destination = new URL(anchor.getAttribute('href'), location.href);
+      if (destination.protocol === 'https:' &&
+          /^(?:www\.|m\.)?(?:vk\.com|vkvideo\.ru)$/.test(destination.hostname) &&
+          /\/(?:video|search)/.test(destination.pathname) &&
+          destination.href !== location.href) {
+        anchor.click();
+        return 'next-page';
+      }
+    } catch (_) { /* no navigation */ }
+  }
+  return moved ? 'scrolled' : 'unchanged';
 })()

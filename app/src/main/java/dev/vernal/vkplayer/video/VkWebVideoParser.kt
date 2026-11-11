@@ -87,3 +87,21 @@ object VkWebVideoParser {
         }
     }
 }
+
+/** Preserve result order across successive DOM scans and remove duplicates. */
+fun mergeWebVideoResults(
+    existing: List<VkWebVideo>,
+    incoming: List<VkWebVideo>,
+): List<VkWebVideo> {
+    val merged = LinkedHashMap<String, VkWebVideo>()
+    existing.forEach { merged[it.pageUrl] = it }
+    incoming.forEach { item ->
+        val old = merged[item.pageUrl]
+        merged[item.pageUrl] = if (old == null) item else old.copy(
+            title = item.title.takeUnless { it == "Видео VK" } ?: old.title,
+            thumbnail = item.thumbnail ?: old.thumbnail,
+            duration = item.duration ?: old.duration,
+        )
+    }
+    return merged.values.toList()
+}

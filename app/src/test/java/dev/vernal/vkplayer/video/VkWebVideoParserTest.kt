@@ -7,6 +7,23 @@ import org.json.JSONObject
 
 class VkWebVideoParserTest {
     @Test
+    fun mergingNewPagesAvoidsDuplicatesAndUpdatesMissingMetadata() {
+        val first = listOf(
+            VkWebVideo("https://vk.com/video1_1", "Видео VK", null, null),
+            VkWebVideo("https://vk.com/video1_2", "Второе", null, null),
+        )
+        val next = listOf(
+            VkWebVideo("https://vk.com/video1_1", "Первое", "https://example.com/a.jpg", "01:20"),
+            VkWebVideo("https://vk.com/video1_3", "Третье", null, null),
+        )
+        val result = mergeWebVideoResults(first, next)
+        assertEquals(3, result.size)
+        assertEquals(listOf("Первое", "Второе", "Третье"), result.map { it.title })
+        assertEquals("01:20", result.first().duration)
+        assertEquals("https://example.com/a.jpg", result.first().thumbnail)
+    }
+
+    @Test
     fun parseJavascriptResultDeduplicatesAndRejectsUnsafeLinks() {
         val items = JSONArray()
         items.put(JSONObject().put("url", "https://vk.com/video-12_34?tracking=1")

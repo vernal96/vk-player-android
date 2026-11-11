@@ -51,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import dev.vernal.vkplayer.video.VkWebVideo
+import dev.vernal.vkplayer.video.mergeWebVideoResults
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import kotlinx.coroutines.flow.collectLatest
 
@@ -116,9 +117,7 @@ fun VideoSearchTab() {
                     query = search,
                     requestMore = loadMoreRequests,
                     onItems = { additional ->
-                        val previous = items.associateByTo(LinkedHashMap()) { it.pageUrl }
-                        additional.forEach { video -> previous.putIfAbsent(video.pageUrl, video) }
-                        items = previous.values.toList()
+                        items = mergeWebVideoResults(items, additional)
                         loadError = null
                     },
                     onLoading = { busy -> isLoading = busy },
