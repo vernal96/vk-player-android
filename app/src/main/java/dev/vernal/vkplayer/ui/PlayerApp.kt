@@ -3,9 +3,6 @@ package dev.vernal.vkplayer.ui
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
-import android.webkit.WebChromeClient
-import android.webkit.WebView
-import android.webkit.WebViewClient
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -26,7 +23,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -38,7 +34,6 @@ import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -86,14 +81,9 @@ import dev.vernal.vkplayer.music.VkMusicAccessProbe
 import dev.vernal.vkplayer.music.VkMusicProbeResult
 import dev.vernal.vkplayer.music.describeMusicProbeDenial
 import dev.vernal.vkplayer.playback.PlaybackService
-import dev.vernal.vkplayer.video.VkVideo
-import dev.vernal.vkplayer.video.VkVideoRepository
-import dev.vernal.vkplayer.video.VkApiException
-import dev.vernal.vkplayer.video.isTrustedPlayerUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import dev.vernal.vkplayer.ui.video.VkVideoBrowser
 import dev.vernal.vkplayer.video.VkWebVideo
-import android.webkit.WebResourceRequest
 import kotlinx.coroutines.launch
 
 private enum class Tab { MUSIC, VIDEO, SETTINGS }
@@ -127,12 +117,14 @@ fun PlayerApp(
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { Text("VK Player", fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-            )
+            if (tab != Tab.VIDEO) {
+                TopAppBar(
+                    title = { Text("VK Player", fontWeight = FontWeight.Bold) },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                )
+            }
         },
         bottomBar = {
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
@@ -160,7 +152,7 @@ fun PlayerApp(
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
                 Tab.MUSIC -> MusicTab(mediaController, accessToken)
-                Tab.VIDEO -> VideoTab(mediaController, accessToken, onLogin, onRefreshSession, authBusy)
+                Tab.VIDEO -> VideoTab()
                 Tab.SETTINGS -> AccountTab(accessToken, accountName, authError, authBusy, onLogin, onLogout)
             }
         }
@@ -321,285 +313,82 @@ private fun playTrack(controller: MediaController?, tracks: List<LocalTrack>, in
 }
 
 @Composable
-private fun VideoTab(
-    controller: MediaController?,
-    accessToken: String?,
-    onLogin: () -> Unit,
-    onRefreshSession: () -> Unit,
-    authBusy: Boolean,
-) {
-    var query by rememberSaveable { mutableStateOf("") }
-    var loading by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var videos by remember { mutableStateOf<List<VkVideo>>(emptyList()) }
-    var page by remember { mutableStateOf(0) }
-    var totalCount by remember { mutableStateOf(0) }
-    var requiresRefresh by remember { mutableStateOf(false) }
-    var apiSearchBlocked by remember { mutableStateOf(false) }
-    var browserError by remember { mutableStateOf<String?>(null) }
-    var embeddedSearchUrl by rememberSaveable { mutableStateOf<String?>(null) }
-    var webResults by remember { mutableStateOf<List<VkWebVideo>>(emptyList()) }
-    var selectedWebVideo by remember { mutableStateOf<VkWebVideo?>(null) }
-    var localVideoStatus by remember { mutableStateOf<String?>(null) }
-    var selected by remember { mutableStateOf<VkVideo?>(null) }
-    val repo = remember { VkVideoRepository() }
-    val scope = rememberCoroutineScope()
+private fun VideoTab() {
     val context = LocalContext.current
-    val localVideoPicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            if (controller == null) {
-                localVideoStatus = "Плеер ещё не подключён. Повторите попытку."
-            } else {
-                val item = MediaItem.Builder()
-                    .setUri(uri)
-                    .setMediaMetadata(
-                        MediaMetadata.Builder().setTitle("Звук из локального видео").build()
-                    )
-                    .build()
-                controller.setMediaItem(item)
-                controller.prepare()
-                controller.play()
-                localVideoStatus = "Воспроизведение звука из видео запущено в Media3. " +
-                    "Заблокируйте экран для проверки. Управление доступно в уведомлении и разделе «Музыка»."
-            }
+    var query by rememberSaveable { mutableStateOf("") }
+    var searchUrl by rememberSaveable { mutableStateOf<String?>(null) }
+    var results by remember { mutableStateOf<List<VkWebVideo>>(emptyList()) }
+    var selected by remember { mutableStateOf<VkWebVideo?>(null) }
+
+    fun openExternally(url: String) {
+        runCatching {
+            context.startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
+            )
         }
     }
 
-    LaunchedEffect(accessToken) {
-        videos = emptyList()
+    fun search() {
+        if (query.isBlank()) return
         selected = null
-        page = 0
-        totalCount = 0
-        requiresRefresh = false
-        apiSearchBlocked = false
-        browserError = null
-        error = null
+        results = emptyList()
+        searchUrl = vkPublicVideoSearchUrl(query)
     }
 
-    fun searchPage(targetPage: Int) {
-        if (accessToken == null || query.isBlank() || loading || apiSearchBlocked) return
-        scope.launch {
-            loading = true
-            error = null
-            requiresRefresh = false
-            try {
-                val result = repo.search(accessToken, query, targetPage)
-                videos = result.items
-                totalCount = result.totalCount
-                page = targetPage
-            } catch (e: VkApiException) {
-                error = e.message
-                requiresRefresh = e.apiCode == 5
-                if (e.apiCode == 1051 || e.apiCode == 3) apiSearchBlocked = true
-            } catch (e: Exception) {
-                error = e.message ?: "Неизвестная ошибка VK API."
-            } finally {
-                loading = false
-            }
-        }
-    }
-
-    if (selectedWebVideo != null) {
-        val video = selectedWebVideo!!
+    selected?.let { video ->
         VkVideoBrowser(
             url = video.pageUrl,
-            onClose = { selectedWebVideo = null },
-            onOpenExternally = {
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(video.pageUrl))
-                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                    )
-                } catch (_: android.content.ActivityNotFoundException) {
-                    browserError = "На устройстве не найден браузер."
-                }
-            },
+            onClose = { selected = null },
+            onOpenExternally = { openExternally(video.pageUrl) },
         )
         return
     }
 
-    if (embeddedSearchUrl != null) {
-        val searchUrl = embeddedSearchUrl!!
+    searchUrl?.let { url ->
         VkVideoBrowser(
-            url = searchUrl,
-            onClose = { embeddedSearchUrl = null },
+            url = url,
+            onClose = { searchUrl = null },
             onExtracted = { extracted ->
-                webResults = extracted
-                embeddedSearchUrl = null
+                results = extracted
+                searchUrl = null
             },
-            onOpenExternally = {
-                try {
-                    context.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(searchUrl))
-                            .addCategory(Intent.CATEGORY_BROWSABLE)
-                    )
-                    browserError = null
-                } catch (_: android.content.ActivityNotFoundException) {
-                    browserError = "На устройстве не найден браузер для открытия VK Видео."
-                }
-            },
+            onOpenExternally = { openExternally(url) },
         )
         return
     }
 
-    if (selected != null) {
-        VideoDetail(selected!!, onBack = { selected = null })
-        return
-    }
-
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("VK Видео", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text("Ищите видео внутри приложения через веб-страницу VK. " +
-            "Если доступен VK API — используйте нативный поиск.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        Spacer(Modifier.height(14.dp))
-        if (accessToken == null) {
-            Text("Для поиска через API требуется VK ID. Поиск на сайте VK доступен и без входа в наше приложение.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
-                Text(if (BuildConfig.VK_AUTH_CONFIGURED) "Войти через VK" else "VK ID не настроен")
-            }
-        }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
-            label = { Text("Название видео") },
-            singleLine = true,
+            label = { Text("Поиск VK Видео") },
             modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            keyboardActions = KeyboardActions(onSearch = {
-                if (query.isNotBlank() && !loading && !apiSearchBlocked && accessToken != null) {
-                    searchPage(0)
-                }
-            }),
-        )
-        Spacer(Modifier.height(10.dp))
-        Button(
-            enabled = accessToken != null && query.isNotBlank() && !loading && !apiSearchBlocked,
-            onClick = { searchPage(0) },
-        ) { Text("Поиск через VK API") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(
-            enabled = query.isNotBlank(),
-            onClick = { embeddedSearchUrl = vkPublicVideoSearchUrl(query) },
-        ) { Text("Искать внутри VK Player") }
-        OutlinedButton(
-            enabled = query.isNotBlank(),
-            onClick = {
-                val url = vkPublicVideoSearchUrl(query)
-                try {
-                    context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                        .addCategory(Intent.CATEGORY_BROWSABLE))
-                    browserError = null
-                } catch (_: android.content.ActivityNotFoundException) {
-                    browserError = "На устройстве не найден браузер для открытия VK Видео."
+            trailingIcon = {
+                IconButton(onClick = { search() }, enabled = query.isNotBlank()) {
+                    Icon(Icons.Default.Search, contentDescription = "Найти")
                 }
             },
-        ) { Text("Открыть поиск в VK Видео") }
-        Text("Встроенная веб-страница может запросить отдельный вход в VK. " +
-            "Звук при выключенном экране для WebView пока не гарантируется.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodySmall)
-        Spacer(Modifier.height(12.dp))
-        OutlinedButton(
-            enabled = controller != null,
-            onClick = { localVideoPicker.launch(arrayOf("video/*")) },
-        ) { Text("Проверить фоновый звук на локальном видео") }
-        localVideoStatus?.let {
-            Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall)
-        }
-        browserError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Spacer(Modifier.height(12.dp))
-        if (loading) {
-            CircularProgressIndicator()
-        }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        if (apiSearchBlocked) {
-            Text("Этот тип токена VK не поддерживает используемый метод. " +
-                "Повторный вход в тот же аккаунт обычно не решает проблему.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall)
-        }
-        if (requiresRefresh) {
-            OutlinedButton(onClick = onRefreshSession, enabled = !authBusy) {
-                Text("Обновить сессию VK")
-            }
-        }
-        if (totalCount > 0 && !loading && error == null) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedButton(onClick = { searchPage(page - 1) }, enabled = page > 0) {
-                    Text("Назад")
-                }
-                Text("  ${page + 1} / ${(totalCount + 19) / 20}  ",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                OutlinedButton(onClick = { searchPage(page + 1) },
-                    enabled = (page + 1) * 20 < totalCount) {
-                    Text("Далее")
-                }
-            }
-        }
-        if (webResults.isNotEmpty()) {
-            Text("С сайта VK · ${webResults.size} карточек",
-                style = MaterialTheme.typography.titleMedium)
-            Text("Ссылки и описания получены из видимой веб-страницы. " +
-                "Для просмотра откроется веб-плеер, а не прямой поток.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(6.dp))
-        } else if (!loading && videos.isEmpty() && error == null) {
-            Text("Откройте поиск внутри VK Player, дождитесь результатов " +
-                "и нажмите «Собрать карточки».",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            itemsIndexed(webResults, key = { _, item -> item.pageUrl }) { _, item ->
-                Card(
-                    modifier = Modifier.fillMaxWidth().clickable { selectedWebVideo = item },
-                    shape = RoundedCornerShape(14.dp),
-                ) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        AsyncImage(
-                            model = item.thumbnail,
-                            contentDescription = null,
-                            modifier = Modifier.size(width = 112.dp, height = 72.dp),
-                            contentScale = ContentScale.Crop,
-                        )
-                        Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(item.title, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                            item.duration?.let {
-                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        Icon(Icons.Default.PlayArrow, contentDescription = "Смотреть")
-                    }
-                }
-            }
-            if (videos.isNotEmpty()) {
-                item {
-                    Text("Через VK API", style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            itemsIndexed(videos, key = { _, video -> video.id }) { _, video ->
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { search() }),
+        )
+        Spacer(Modifier.height(10.dp))
+        LazyColumn(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            itemsIndexed(results, key = { _, video -> video.pageUrl }) { _, video ->
                 Card(
                     modifier = Modifier.fillMaxWidth().clickable { selected = video },
                     shape = RoundedCornerShape(14.dp),
                 ) {
-                    Row(Modifier.fillMaxWidth().padding(10.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
                         AsyncImage(
                             model = video.thumbnail,
                             contentDescription = null,
@@ -607,71 +396,20 @@ private fun VideoTab(
                             contentScale = ContentScale.Crop,
                         )
                         Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                            Text(video.title, maxLines = 2,
-                                overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                            Text(formatDuration(video.durationSeconds),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(
+                                text = video.title,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            video.duration?.let {
+                                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
                         }
                         Icon(Icons.Default.PlayArrow, contentDescription = "Смотреть")
                     }
                 }
             }
-        }
-    }
-}
-
-private fun formatDuration(seconds: Int): String =
-    "%d:%02d".format(seconds / 60, seconds % 60)
-
-@Composable
-private fun VideoDetail(video: VkVideo, onBack: () -> Unit) {
-    val context = LocalContext.current
-    val embeddedUrl = video.embeddedUrl
-    Column(Modifier.fillMaxSize().padding(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) {
-                Icon(Icons.Default.ArrowBack, contentDescription = "Назад")
-            }
-            Text(video.title, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleMedium)
-        }
-        Spacer(Modifier.height(12.dp))
-        if (embeddedUrl != null) {
-            AndroidView(
-                factory = { ctx ->
-                    WebView(ctx).apply {
-                        settings.javaScriptEnabled = true
-                        settings.domStorageEnabled = true
-                        settings.mediaPlaybackRequiresUserGesture = true
-                        webChromeClient = WebChromeClient()
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldOverrideUrlLoading(
-                                view: WebView,
-                                request: WebResourceRequest,
-                            ): Boolean {
-                                return request.isForMainFrame &&
-                                    !isTrustedPlayerUrl(request.url.toString())
-                            }
-                        }
-                        loadUrl(embeddedUrl)
-                    }
-                },
-                update = { if (it.url != embeddedUrl) it.loadUrl(embeddedUrl) },
-                onRelease = { it.stopLoading(); it.destroy() },
-                modifier = Modifier.fillMaxWidth().weight(1f),
-            )
-        } else {
-            Text("VK не предоставил встраиваемый плеер для этого видео.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.height(12.dp))
-        }
-        OutlinedButton(
-            onClick = {
-                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(video.pageUrl)))
-            },
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text("Открыть страницу видео в VK")
         }
     }
 }
