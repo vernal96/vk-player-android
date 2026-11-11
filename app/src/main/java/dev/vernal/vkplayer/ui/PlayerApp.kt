@@ -82,6 +82,8 @@ import coil.compose.AsyncImage
 import dev.vernal.vkplayer.BuildConfig
 import dev.vernal.vkplayer.music.LocalAudioLibrary
 import dev.vernal.vkplayer.music.LocalTrack
+import dev.vernal.vkplayer.music.VkMusicAccessProbe
+import dev.vernal.vkplayer.music.VkMusicProbeResult
 import dev.vernal.vkplayer.playback.PlaybackService
 import dev.vernal.vkplayer.video.VkVideo
 import dev.vernal.vkplayer.video.VkVideoRepository
@@ -153,7 +155,7 @@ fun PlayerApp(
     ) { padding ->
         Box(Modifier.fillMaxSize().padding(padding)) {
             when (tab) {
-                Tab.MUSIC -> MusicTab(mediaController)
+                Tab.MUSIC -> MusicTab(mediaController, accessToken)
                 Tab.VIDEO -> VideoTab(accessToken, onLogin, onRefreshSession, authBusy)
                 Tab.SETTINGS -> AccountTab(accessToken, accountName, authError, authBusy, onLogin, onLogout)
             }
@@ -162,12 +164,17 @@ fun PlayerApp(
 }
 
 @Composable
-private fun MusicTab(controller: MediaController?) {
+private fun MusicTab(controller: MediaController?, accessToken: String?) {
     val context = LocalContext.current
     val library = remember { LocalAudioLibrary(context) }
     var tracks by remember { mutableStateOf(library.list()) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentTitle by remember { mutableStateOf("Нет воспроизведения") }
+    val musicProbe = remember { VkMusicAccessProbe() }
+    val probeScope = rememberCoroutineScope()
+    var probing by remember { mutableStateOf(false) }
+    var probeResult by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(accessToken) { probeResult = null }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         if (uris.isNotEmpty()) tracks = library.add(uris)
     }
@@ -196,6 +203,39 @@ private fun MusicTab(controller: MediaController?) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             style = MaterialTheme.typography.bodyMedium,
         )
+        Spacer(Modifier.height(12.dp))
+        if (accessToken != null) {
+            OutlinedButton(onClick = {
+                probeScope.launch {
+                    probing = true
+                    probeResult = null
+                    try {
+                        probeResult = when (val result = musicProbe.check(accessToken)) {
+                            is VkMusicProbeResult.Available ->
+                                "Метод audio.get доступен. В библиотеке треков: ${result.libraryCount}. " +
+                                    if (result.containsStreamUrl) {
+                                        "URL в ответе есть; воспроизведение ещё не проверено."
+                                    } else {
+                                        "URL потока в ответе нет."
+                                    }
+                            is VkMusicProbeResult.Denied ->
+                                "VK ограничил доступ к audio.get (код ${result.code}). " +
+                                    "Это не ошибка плеера; доступ к музыке требует отдельного разрешения."
+                        }
+                    } catch (_: Exception) {
+                        probeResult = "Не удалось проверить аудио API. Проверьте подключение к интернету."
+                    } finally {
+                        probing = false
+                    }
+                }
+            }, enabled = !probing) {
+                Text(if (probing) "Проверка..." else "Проверить доступ к VK Музыке")
+            }
+            probeResult?.let {
+                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Button(onClick = { picker.launch(arrayOf("audio/*")) }) {
             Icon(Icons.Default.Add, contentDescription = null)
