@@ -22,6 +22,12 @@ jobs:
         run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Validate embedded web parser JavaScript
+        run: |
+          for script in app/src/main/assets/vk_video_*.js; do
+            node --check "$script"
+          done
+
       - name: Unit tests and debug APK (no credentials)
         run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
 
