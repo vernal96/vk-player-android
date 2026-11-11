@@ -9,7 +9,7 @@ import androidx.compose.runtime.setValue
 import com.vk.id.VKID
 import com.vk.id.AccessToken
 import com.vk.id.auth.VKIDAuthCallback
-import com.vk.id.auth.VKIDAuthFail
+import com.vk.id.VKIDAuthFail
 import dev.vernal.vkplayer.ui.PlayerApp
 import dev.vernal.vkplayer.ui.theme.VkPlayerTheme
 
