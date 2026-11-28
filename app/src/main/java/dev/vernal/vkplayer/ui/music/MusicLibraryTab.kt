@@ -45,7 +45,7 @@ import dev.vernal.vkplayer.ui.theme.PlayerSearchField
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun MusicLibraryTab(controller: MediaController?, onPlaying: () -> Unit) {
+fun MusicLibraryTab(controller: MediaController?) {
 	val services = LocalContext.current.playerServices
 	val library by services.library.collectAsState()
 	val playlists by services.playlists.collectAsState()
@@ -104,7 +104,7 @@ fun MusicLibraryTab(controller: MediaController?, onPlaying: () -> Unit) {
 				}
 			}
 		} else holder.SaveableStateProvider(selected ?: "library") {
-			MusicTracks(controller, onPlaying,
+			MusicTracks(controller,
 				allTracks = if (selected == null) library.tracks else playlists.tracks[selected].orEmpty(),
 				loaded = selected == null || selected in playlists.loaded,
 				syncing = if (selected == null) library.syncing else selected in playlists.loading,
@@ -137,7 +137,7 @@ private fun MusicSections(showPlaylists: Boolean, onSelect: (Boolean) -> Unit) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun ColumnScope.MusicTracks(controller: MediaController?, onPlaying: () -> Unit,
+private fun ColumnScope.MusicTracks(controller: MediaController?,
 	allTracks: List<VkTrack>, loaded: Boolean, syncing: Boolean, error: String?, onRefresh: () -> Unit) {
 	val context = LocalContext.current
 	val services = context.playerServices
@@ -234,7 +234,7 @@ private fun ColumnScope.MusicTracks(controller: MediaController?, onPlaying: () 
 					},
 					modifier = Modifier.clickable(enabled = controller != null && !queue.clearing) {
 						controller?.setMediaItems(tracks.map(services::mediaItem), tracks.indexOf(track), 0)
-						controller?.prepare(); controller?.play(); onPlaying()
+						controller?.prepare(); controller?.play()
 					})
 			}
 		}

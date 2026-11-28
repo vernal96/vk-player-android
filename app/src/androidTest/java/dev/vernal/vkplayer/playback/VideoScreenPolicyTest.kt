@@ -12,7 +12,9 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.test.core.app.ActivityScenario
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.Until
 import dev.vernal.vkplayer.MainActivity
 import dev.vernal.vkplayer.ui.playback.VideoPlayerScreen
 import dev.vernal.vkplayer.ui.playback.rememberPlaybackState
@@ -61,6 +63,14 @@ class VideoScreenPolicyTest {
 				controller.prepare(); controller.play()
 			}
 			await { read { controller.isPlaying && window!!.attributes.flags and WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON != 0 } }
+			val surface = requireNotNull(device.wait(Until.findObject(By.desc("Показать управление видео")), 5_000))
+			assertEquals("The inline video surface must span the screen width", device.displayWidth, surface.visibleBounds.width())
+			surface.click()
+			val slider = requireNotNull(device.wait(Until.findObject(By.desc("Позиция воспроизведения")), 5_000))
+			val fullScreen = requireNotNull(device.findObject(By.desc("Полный экран")))
+			val sliderBounds = slider.visibleBounds
+			assertTrue("The full-screen button must share the timeline row",
+				fullScreen.visibleBounds.centerY() in sliderBounds.top until sliderBounds.bottom)
 			// Android clamps short settings to its device minimum (normally 10 seconds).
 			Thread.sleep(13_000)
 			assertTrue("Automatic timeout must not turn off a playing video", device.isScreenOn)

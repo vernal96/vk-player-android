@@ -42,6 +42,11 @@ class Release09UiTest {
 		device.wakeUp(); device.pressMenu()
 		val activity = ActivityScenario.launch(MainActivity::class.java)
 		fun find(selector: BySelector): UiObject2 = requireNotNull(device.wait(Until.findObject(selector), 15_000)) { "Missing UI: $selector" }
+		fun expandMiniPlayer() {
+			find(By.descStartsWith("Развернуть плеер:")).click()
+			find(By.text("Сейчас играет"))
+			assertTrue("The music tab must stay selected in the player", find(By.text("Музыка")).parent?.isSelected == true)
+		}
 		fun trackSnapshot(): List<Pair<String, Int>> {
 			var positions = emptyList<Pair<String, Int>>()
 			fun composeRoot(view: View): ViewRootForTest? = when (view) {
@@ -84,10 +89,12 @@ class Release09UiTest {
 			device.waitForIdle()
 			val before = visibleTracks()
 			val anchor = before[1]
-			val selected = anchor.first
 			val tapX = device.displayWidth / 2
 			device.click(tapX, anchor.second + 15)
-			find(By.text("Сейчас играет"))
+			find(By.descStartsWith("Развернуть плеер:"))
+			assertFalse(device.hasObject(By.text("Сейчас играет")))
+			assertEquals("Track start must preserve the visible rows", before.first(), visibleTracks().first())
+			expandMiniPlayer()
 			assertFalse(device.hasObject(By.textStartsWith("Можно свернуть приложение")))
 			find(By.desc("Свернуть плеер")).click()
 			device.waitForIdle()
@@ -172,7 +179,7 @@ class Release09UiTest {
 			device.takeScreenshot(File(context.cacheDir, "09-video.png"))
 			find(By.text("Музыка")).click(); find(By.text("Скачанные")).click()
 			find(By.text("Скачанных треков по этому запросу пока нет."))
-			find(By.text(selected)).click(); find(By.text("Сейчас играет"))
+			expandMiniPlayer()
 			find(By.desc("Свернуть плеер")).click()
 			find(By.text("Скачанных треков по этому запросу пока нет."))
 			assertEquals("Тестовый", find(By.clazz("android.widget.EditText")).text)

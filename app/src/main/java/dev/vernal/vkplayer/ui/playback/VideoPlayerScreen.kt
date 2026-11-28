@@ -12,7 +12,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -90,20 +89,20 @@ internal fun VideoPlayerScreen(
 	val otherVideos = remember(results, page) { results.filter { it.kind == VideoKind.VIDEO && it.pageUrl != page } }
 	val now = rememberVideoPublicationClock()
 	val zone = ZoneId.systemDefault()
-	BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp)) {
+	BoxWithConstraints(Modifier.fillMaxSize()) {
 		// Leave room for the list even when a portrait clip fills most of the screen.
 		val videoHeight = minOf(maxWidth / aspect, maxHeight * .7f)
 		Column(Modifier.fillMaxSize()) {
 			VideoSurface(controller, state, false, controlsVisible, { controlsVisible = it }, onClose,
-				toggleFullscreen, Modifier.fillMaxWidth().height(videoHeight).clip(MaterialTheme.shapes.extraLarge))
+				toggleFullscreen, Modifier.fillMaxWidth().height(videoHeight))
 			LazyColumn(Modifier.fillMaxWidth().weight(1f), state = listState,
-				contentPadding = PaddingValues(vertical = 10.dp),
+				contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
 				verticalArrangement = Arrangement.spacedBy(8.dp)) {
 				item("title") {
 					PlayerPanel(Modifier.fillMaxWidth()) {
-						Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+						Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
 							Text(selected?.title ?: state.title.takeIf { state.isVideo && it.isNotBlank() } ?: "Видео VK",
-								modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+								modifier = Modifier.semantics { heading() }, style = MaterialTheme.typography.labelSmall)
 							state.error?.let { error ->
 								Text(error, color = MaterialTheme.colorScheme.error)
 								OutlinedButton(onClick = { controller?.prepare(); controller?.play() }) { Text("Повторить") }

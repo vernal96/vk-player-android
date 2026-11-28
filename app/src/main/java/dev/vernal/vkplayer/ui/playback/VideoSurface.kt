@@ -24,7 +24,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
@@ -160,29 +159,23 @@ internal fun VideoSurface(
 				FilledIconButton(
 					onClick = { togglePlayback(controller); interaction++ },
 					enabled = state.hasItem,
-					modifier = Modifier.align(Alignment.Center).size(60.dp),
+					modifier = Modifier.align(Alignment.Center).size(52.dp),
 					colors = overlayColors,
 					shape = MaterialTheme.shapes.extraLarge,
 				) {
 					Icon(if (pause) Icons.Default.Pause else Icons.Default.PlayArrow,
-						if (pause) "Пауза" else "Воспроизвести", Modifier.size(34.dp))
+						if (pause) "Пауза" else "Воспроизвести", Modifier.size(28.dp))
 				}
 
-				Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp)) {
-					FilledIconButton(
-						onClick = { interaction++; onFullScreen(!fullScreen) },
-						modifier = Modifier.align(Alignment.End),
-						colors = overlayColors,
-					) {
-						Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-							if (fullScreen) "Выйти из полного экрана" else "Полный экран")
+				Row(Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 12.dp, end = 4.dp),
+					verticalAlignment = Alignment.CenterVertically) {
+					PlaybackPosition(state, Modifier.weight(1f), overVideo = true, onSeekingChange = { seeking = it }) {
+						controller?.seekTo(it)
+						interaction++
 					}
-					Column(Modifier.fillMaxWidth().clip(MaterialTheme.shapes.large)
-						.background(Color.Black.copy(alpha = .50f)).padding(horizontal = 10.dp, vertical = 4.dp)) {
-						PlaybackPosition(state, overVideo = true, onSeekingChange = { seeking = it }) {
-							controller?.seekTo(it)
-							interaction++
-						}
+					IconButton(onClick = { interaction++; onFullScreen(!fullScreen) }) {
+						Icon(if (fullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+							if (fullScreen) "Выйти из полного экрана" else "Полный экран", tint = Color.White)
 					}
 				}
 			}

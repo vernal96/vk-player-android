@@ -142,17 +142,19 @@ fun togglePlayback(controller: MediaController?) {
 @Composable
 fun MiniPlayer(controller: MediaController?, state: PlaybackState, onExpand: () -> Unit) {
 	if (!state.hasItem) return
+	val title = state.title.ifBlank { "VK Player" }
 	Column {
 		Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 4.dp, top = 4.dp),
 			verticalAlignment = Alignment.CenterVertically) {
 			Row(Modifier.weight(1f).heightIn(min = 50.dp).clip(MaterialTheme.shapes.medium)
-				.clickable(onClickLabel = "Развернуть плеер", onClick = onExpand).padding(start = 6.dp, end = 4.dp),
+				.clickable(onClickLabel = "Развернуть плеер", onClick = onExpand)
+				.semantics { contentDescription = "Развернуть плеер: $title" }.padding(start = 6.dp, end = 4.dp),
 				verticalAlignment = Alignment.CenterVertically) {
 				if (state.isVideo) {
 					Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Icon(Icons.Default.VideoLibrary, null) }
 				} else Artwork(state.artwork, Modifier.size(36.dp))
 				Column(Modifier.padding(start = 10.dp, top = 6.dp, bottom = 6.dp)) {
-					Text(state.title.ifBlank { "VK Player" }, maxLines = 1, overflow = TextOverflow.Ellipsis,
+					Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis,
 						style = MaterialTheme.typography.titleSmall)
 					val subtitle = when {
 						state.error != null -> "Ошибка воспроизведения · открыть"
@@ -285,13 +287,11 @@ fun NowPlaying(controller: MediaController?, state: PlaybackState, onClose: () -
 	}
 }
 
-private val SeekThumbSize = 14.dp
-private val SeekTrackHeight = 4.dp
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun PlaybackPosition(
 	state: PlaybackState,
+	modifier: Modifier = Modifier,
 	overVideo: Boolean = false,
 	onSeekingChange: (Boolean) -> Unit = {},
 	onSeek: (Long) -> Unit,
@@ -302,50 +302,67 @@ internal fun PlaybackPosition(
 	val scheme = MaterialTheme.colorScheme
 	val activeColor = if (overVideo) Color.White else scheme.primary
 	val trackColor = if (overVideo) Color.White.copy(alpha = .45f) else scheme.outline
-	Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
-		if (state.buffering) {
-			LinearProgressIndicator(
-				modifier = Modifier.fillMaxWidth().padding(horizontal = SeekThumbSize / 2)
-					.height(SeekTrackHeight).clip(CircleShape).semantics { contentDescription = "Загрузка медиа" },
-				color = activeColor,
-				trackColor = trackColor,
-				strokeCap = StrokeCap.Round,
-				gapSize = 0.dp,
-			)
-		} else {
-			val seekColors = SliderDefaults.colors(activeTrackColor = activeColor, inactiveTrackColor = trackColor,
-				disabledInactiveTrackColor = if (overVideo) trackColor else Color.Unspecified)
-			val range = 0f..state.duration.toFloat().coerceAtLeast(1f)
-			Slider(
-				value = seeking ?: state.position.toFloat().coerceIn(range),
-				onValueChange = { seeking = it },
-				onValueChangeFinished = { seeking?.let { onSeek(it.toLong()) }; seeking = null },
-				modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
-				valueRange = range,
-				enabled = seekEnabled,
-				colors = seekColors,
-				thumb = {
-					val color = if (seekEnabled) activeColor else if (overVideo) trackColor else scheme.onSurface.copy(alpha = 0.38f)
-					Box(Modifier.size(SeekThumbSize).background(color, CircleShape))
-				},
-				track = { sliderState ->
-					SliderDefaults.Track(
-						sliderState = sliderState,
-						modifier = Modifier.height(SeekTrackHeight),
-						enabled = seekEnabled,
-						colors = seekColors,
-						drawStopIndicator = null,
-						thumbTrackGapSize = 0.dp,
-					)
-				},
-			)
+	val thumbSize = if (overVideo) 10.dp else 14.dp
+	val trackHeight = if (overVideo) 3.dp else 4.dp
+	val seekBar: @Composable (Modifier) -> Unit = { trackModifier ->
+		Box(trackModifier.heightIn(min = 48.dp), contentAlignment = Alignment.Center) {
+			if (state.buffering) {
+				LinearProgressIndicator(
+					modifier = Modifier.fillMaxWidth().padding(horizontal = thumbSize / 2)
+						.height(trackHeight).clip(CircleShape).semantics { contentDescription = "Загрузка медиа" },
+					color = activeColor,
+					trackColor = trackColor,
+					strokeCap = StrokeCap.Round,
+					gapSize = 0.dp,
+				)
+			} else {
+				val seekColors = SliderDefaults.colors(activeTrackColor = activeColor, inactiveTrackColor = trackColor,
+					disabledInactiveTrackColor = if (overVideo) trackColor else Color.Unspecified)
+				val range = 0f..state.duration.toFloat().coerceAtLeast(1f)
+				Slider(
+					value = seeking ?: state.position.toFloat().coerceIn(range),
+					onValueChange = { seeking = it },
+					onValueChangeFinished = { seeking?.let { onSeek(it.toLong()) }; seeking = null },
+					modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Позиция воспроизведения" },
+					valueRange = range,
+					enabled = seekEnabled,
+					colors = seekColors,
+					thumb = {
+						val color = if (seekEnabled) activeColor else if (overVideo) trackColor else scheme.onSurface.copy(alpha = 0.38f)
+						Box(Modifier.size(thumbSize).background(color, CircleShape))
+					},
+					track = { sliderState ->
+						SliderDefaults.Track(
+							sliderState = sliderState,
+							modifier = Modifier.height(trackHeight),
+							enabled = seekEnabled,
+							colors = seekColors,
+							drawStopIndicator = null,
+							thumbTrackGapSize = 0.dp,
+						)
+					},
+				)
+			}
 		}
 	}
-	Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-		val timeColor = if (overVideo) Color.White else Color.Unspecified
-		Text(formatTime(seeking?.toLong() ?: state.position), color = timeColor, style = MaterialTheme.typography.labelMedium)
-		Text(if (state.duration > 0) formatTime(state.duration) else "Прямой эфир / длительность неизвестна",
-			color = timeColor, style = MaterialTheme.typography.labelMedium)
+
+	val elapsed = formatTime(seeking?.toLong() ?: state.position)
+	val duration = state.duration.takeIf { it > 0 }?.let(::formatTime)
+	if (overVideo) {
+		Row(modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+			horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+			Text(elapsed, color = Color.White, style = MaterialTheme.typography.labelSmall)
+			seekBar(Modifier.weight(1f))
+			if (duration != null) Text(duration, color = Color.White, style = MaterialTheme.typography.labelSmall)
+		}
+	} else {
+		Column(modifier.fillMaxWidth()) {
+			seekBar(Modifier.fillMaxWidth())
+			Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+				Text(elapsed, style = MaterialTheme.typography.labelMedium)
+				Text(duration ?: "Прямой эфир / длительность неизвестна", style = MaterialTheme.typography.labelMedium)
+			}
+		}
 	}
 }
 

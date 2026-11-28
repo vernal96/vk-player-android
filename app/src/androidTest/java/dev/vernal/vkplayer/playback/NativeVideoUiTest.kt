@@ -65,6 +65,7 @@ class NativeVideoUiTest {
 			val selectedTitle = selectedResult.removePrefix("Смотреть видео: ")
 			result.click()
 			assertTrue("One click must open native player", device.wait(Until.hasObject(By.desc("Показать управление видео")), 60_000))
+			assertTrue("The video tab must stay selected in the player", device.findObject(By.text("Видео"))?.parent?.isSelected == true)
 			assertTrue(device.hasObject(By.text(selectedTitle)))
 			assertTrue(device.hasObject(By.descStartsWith("Смотреть видео:")))
 			assertFalse(device.hasObject(By.desc("Полный экран")))

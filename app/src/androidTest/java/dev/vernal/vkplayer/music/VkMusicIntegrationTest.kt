@@ -147,13 +147,17 @@ class VkMusicIntegrationTest {
 			val savedRow = device.wait(androidx.test.uiautomator.Until.findObject(androidx.test.uiautomator.By.text(track.title)), 10_000)
 			assertNotNull("Offline track must appear in the native list", savedRow)
 			savedRow.click()
-			assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.text("Сейчас играет")), 10_000))
+			val miniPlayer = device.wait(androidx.test.uiautomator.Until.findObject(
+				androidx.test.uiautomator.By.descStartsWith("Развернуть плеер:")), 10_000)
+			assertNotNull("Offline playback must open in the mini player", miniPlayer)
+			assertFalse(device.hasObject(androidx.test.uiautomator.By.text("Сейчас играет")))
 			await(15) { controller.isPlaying }
 			Thread.sleep(1500)
 			assertTrue(read { controller.currentPosition } > 500)
 			onMain { controller.seekTo(60_000) }
 			await(15) { controller.isPlaying && controller.currentPosition >= 60_000 }
 			assertFalse(services.library.value.syncing)
+			miniPlayer.click()
 			device.findObject(androidx.test.uiautomator.By.desc("Открыть очередь")).click()
 			assertTrue(device.wait(androidx.test.uiautomator.Until.hasObject(androidx.test.uiautomator.By.textStartsWith("Очередь ·")), 5000))
 			android.util.Log.i("VkMusicTest", "Offline playback after process restart passed")

@@ -128,7 +128,7 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 		player.prepare()
 		player.play()
 		browserUrl = null
-		playerScreen = if (stream.isVideo) PlayerScreen.VIDEO else PlayerScreen.AUDIO
+		playerScreen = if (stream.isVideo) PlayerScreen.VIDEO else null
 		fullScreen = false
 	}
 	fun collapsePlayer() {
@@ -184,7 +184,11 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 		bottomBar = {
 			if (!loginOpen && accountState.canUseLibrary && browserUrl == null && !fullScreen) {
 				PlayerBottomBar(
-					selectedTab = tab.takeIf { playerScreen == null },
+					selectedTab = when (playerScreen) {
+						PlayerScreen.VIDEO -> Tab.VIDEO
+						PlayerScreen.AUDIO -> Tab.MUSIC
+						null -> tab
+					},
 					onSelect = { tab = it; collapsePlayer() },
 				) {
 					if (playerScreen == null) MiniPlayer(controller, state) {
@@ -234,7 +238,7 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 				playerScreen == PlayerScreen.AUDIO -> NowPlaying(controller, state, onClose = ::collapsePlayer, onSource = ::openWebsite)
 				tab == Tab.VIDEO -> VideoSearchTab(onOpenVideo = ::openVideo, state = videoSearch, account = requireNotNull(accountState.account).id)
 				tab == Tab.MUSIC -> musicScreens.SaveableStateProvider("music:${accountState.account?.id}") {
-					MusicLibraryTab(controller, onPlaying = { playerScreen = PlayerScreen.AUDIO })
+					MusicLibraryTab(controller)
 				}
 				else -> dev.vernal.vkplayer.ui.account.AccountTab(accountState, controller, onLogin = ::openWebLogin, onLogout = {
 					controller?.stop(); controller?.clearMediaItems()
