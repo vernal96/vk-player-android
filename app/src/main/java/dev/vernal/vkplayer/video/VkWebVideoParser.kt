@@ -3,17 +3,23 @@ package dev.vernal.vkplayer.video
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.json.JSONArray
 import org.json.JSONTokener
+import java.time.Instant
 
-/**
- * Metadata extracted from *rendered, public* VK website links.
- * These are page URLs, never streams. The parser neither reads cookies nor API tokens.
- */
+/** Presentation metadata for a VK video or clip, from the catalog or web fallback. */
 data class VkWebVideo(
     val pageUrl: String,
     val title: String,
     val thumbnail: String?,
     val duration: String?,
+    val publication: String? = null,
+    val kind: VideoKind = VideoKind.VIDEO,
+    val publishedAt: Instant? = null,
 )
+
+enum class VideoKind { VIDEO, CLIP }
+enum class VideoSort(val label: String, val parameter: String?) {
+	RELEVANCE("Самые подходящие", null), NEWEST("Новые", "date"), LONGEST("Длинные", "duration")
+}
 
 /** A conservative parser: only recognizable VK video/clip page links are accepted. */
 object VkWebVideoParser {
@@ -34,6 +40,7 @@ object VkWebVideoParser {
         val siteHost: String? = null,
         val pagePath: String? = null,
         val searchInputFound: Boolean = false,
+        val sort: String? = null,
     ) {
         fun safeDiagnostic(requested: String): String {
             fun shown(input: String?): String =
@@ -46,7 +53,8 @@ object VkWebVideoParser {
         }
 
         /** Search-result trust is checked before presenting the cards. */
-        fun matchesRequestedQuery(requested: String): Boolean {
+        fun matchesRequestedQuery(requested: String, requestedSort: VideoSort = VideoSort.RELEVANCE): Boolean {
+            if (sort?.takeIf { it.isNotBlank() } != requestedSort.parameter) return false
             val expected = java.text.Normalizer.normalize(
                 requested.trim(), java.text.Normalizer.Form.NFC
             )
@@ -86,6 +94,7 @@ object VkWebVideoParser {
                         siteHost = payload.optString("siteHost").takeIf { it.isNotBlank() },
                         pagePath = payload.optString("pagePath").takeIf { it.isNotBlank() },
                         searchInputFound = payload.optBoolean("searchInputFound", false),
+                        sort = payload.optString("sort").takeIf { it.isNotBlank() },
                     )
                 }
                 else -> null
@@ -117,7 +126,9 @@ object VkWebVideoParser {
                 }
             val duration = item.optString("duration").trim()
                 .takeIf { it.length in 3..18 && it.matches(Regex("""[0-9:]+""")) }
-            videos += VkWebVideo(url, title, thumbnail, duration)
+            val publication = item.optString("publication").trim().take(120).takeIf { it.isNotBlank() && it != "null" }
+            val kind = if (item.optString("kind") == "clip" || url.contains("/clip") || url.contains("z=clip")) VideoKind.CLIP else VideoKind.VIDEO
+            videos += VkWebVideo(url, title, thumbnail, duration, publication, kind)
         }
         return videos
     }
@@ -128,17 +139,18 @@ object VkWebVideoParser {
         val host = url.host.lowercase()
         if (!url.isHttps || host !in setOf(
                 "vk.com", "www.vk.com", "m.vk.com",
+                "vk.ru", "www.vk.ru", "m.vk.ru",
                 "vkvideo.ru", "www.vkvideo.ru", "m.vkvideo.ru",
             )
         ) return null
-        val path = url.encodedPath
+        val path = url.encodedPath.replace(Regex("^/search/(?=clip-?[0-9]+_[0-9]+$)"), "/")
         val videoLink = mediaPath.matches(path) ||
             (path == "/video" && (
                 url.queryParameter("z")?.matches(Regex("""^(?:video|clip)-?\d+_\d+.*$""")) == true
             ))
         if (!videoLink) return null
         // Do not retain tracking parameters from page markup.
-        return url.newBuilder().query(null).fragment(null).build().toString().let { clean ->
+        return url.newBuilder().encodedPath(path).query(null).fragment(null).build().toString().let { clean ->
             if (path == "/video") {
                 // VK uses z=video<ID> for some search results. Keep only this identifier.
                 url.queryParameter("z")?.let { z ->
@@ -165,6 +177,9 @@ fun mergeWebVideoResults(
             title = item.title.takeUnless { it == "Видео VK" } ?: old.title,
             thumbnail = item.thumbnail ?: old.thumbnail,
             duration = item.duration ?: old.duration,
+            publication = item.publication ?: old.publication,
+            kind = item.kind,
+            publishedAt = item.publishedAt ?: old.publishedAt,
         )
     }
     return merged.values.toList()

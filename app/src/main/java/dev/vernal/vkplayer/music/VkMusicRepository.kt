@@ -1,32 +1,52 @@
 package dev.vernal.vkplayer.music
 
-/**
- * Separate contract for VK-specific music access.
- * The public VK API does not provide a reliable supported music-stream endpoint
- * for third-party applications. Never manufacture playable URLs from track IDs.
- */
+import android.net.Uri
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import dev.vernal.vkplayer.web.WebStream
+
+/** Metadata is durable; signed playback URLs are resolved only when needed. */
+data class VkTrack(
+	val accountId: String,
+	val id: String,
+	val title: String,
+	val artist: String,
+	val durationSeconds: Int,
+	val artwork: String? = null,
+	val accessKey: String? = null,
+) {
+	val mediaId: String get() = "vk-audio:$accountId:$id"
+
+	fun mediaItem(): MediaItem = mediaItem(artwork)
+	fun mediaItem(artworkUri: String?): MediaItem = MediaItem.Builder()
+		.setMediaId(mediaId)
+		.setUri("vkplayer://audio/$accountId/$id")
+		.setMediaMetadata(MediaMetadata.Builder()
+			.setTitle(title).setArtist(artist)
+			.setArtworkUri(artworkUri?.let(Uri::parse))
+			.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build())
+		.build()
+}
+
+data class VkMusicPage(val accountId: String, val tracks: List<VkTrack>, val next: String?, val total: Int)
+
+data class VkPlaylist(val accountId: String, val ownerId: String, val id: String, val title: String,
+	val trackCount: Int, val artwork: String? = null, val accessKey: String? = null) {
+	val key: String get() = "${ownerId}_$id"
+}
+
+data class VkPlaylistPage(val accountId: String, val playlists: List<VkPlaylist>, val next: String?, val total: Int)
+
+data class ResolvedMusicStream(val accountId: String, val trackId: String, val stream: WebStream) {
+	fun forTrack(track: VkTrack): WebStream {
+		require(accountId == track.accountId && trackId == track.id) { "Resolved track identity does not match request" }
+		return stream
+	}
+}
+
 interface VkMusicRepository {
-    suspend fun getLibrary(): VkLibraryResult
-    suspend fun resolveStream(trackId: String): VkStreamResult
-}
-
-sealed interface VkLibraryResult {
-    data class Available(val tracks: List<VkTrack>) : VkLibraryResult
-    data class Unavailable(val reason: String) : VkLibraryResult
-}
-
-sealed interface VkStreamResult {
-    data class Available(val uri: String) : VkStreamResult
-    data class Unavailable(val reason: String) : VkStreamResult
-}
-
-data class VkTrack(val id: String, val title: String, val artist: String)
-
-class UnsupportedVkMusicRepository : VkMusicRepository {
-    private val explanation =
-        "Доступ к медиатеке VK Музыки не подтверждён. " +
-        "Нужен совместимый и разрешённый способ получения треков и потоков."
-
-    override suspend fun getLibrary() = VkLibraryResult.Unavailable(explanation)
-    override suspend fun resolveStream(trackId: String) = VkStreamResult.Unavailable(explanation)
+	suspend fun getLibraryPage(cursor: String? = null): VkMusicPage
+	suspend fun getPlaylistsPage(cursor: String? = null): VkPlaylistPage
+	suspend fun getPlaylistTracksPage(playlist: VkPlaylist, cursor: String? = null): VkMusicPage
+	suspend fun resolveStream(track: VkTrack): ResolvedMusicStream
 }

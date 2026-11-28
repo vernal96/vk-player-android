@@ -1,5 +1,6 @@
 # Android
 .gradle/
+.kotlin/
 build/
 **/build/
 local.properties
@@ -13,5 +14,7 @@ local.properties
 *.keystore
 *.jks
 *.p12
+*.pkcs12
 secrets.properties
 *.env
+.env.*

@@ -3,401 +3,246 @@ package dev.vernal.vkplayer.ui
 import android.content.ComponentName
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.VideoLibrary
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
-import coil.compose.AsyncImage
 import dev.vernal.vkplayer.BuildConfig
+import dev.vernal.vkplayer.playerServices
+import dev.vernal.vkplayer.ui.music.MusicLibraryTab
+import dev.vernal.vkplayer.ui.auth.VkWebLogin
+import androidx.activity.compose.BackHandler
 import dev.vernal.vkplayer.music.LocalAudioLibrary
-import dev.vernal.vkplayer.music.LocalTrack
-import dev.vernal.vkplayer.music.VkMusicAccessProbe
-import dev.vernal.vkplayer.music.VkMusicProbeResult
-import dev.vernal.vkplayer.music.describeMusicProbeDenial
 import dev.vernal.vkplayer.playback.PlaybackService
-import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
-import dev.vernal.vkplayer.ui.video.VkVideoBrowser
+import dev.vernal.vkplayer.playback.WebStreamRegistry
+import dev.vernal.vkplayer.ui.playback.MiniPlayer
+import dev.vernal.vkplayer.ui.playback.NowPlaying
+import dev.vernal.vkplayer.ui.playback.VideoPlayerScreen
+import dev.vernal.vkplayer.ui.playback.rememberPlaybackState
+import dev.vernal.vkplayer.ui.theme.PlayerPanel
+import dev.vernal.vkplayer.ui.video.VideoSearchState
 import dev.vernal.vkplayer.ui.video.VideoSearchTab
-import dev.vernal.vkplayer.video.VkWebVideo
+import dev.vernal.vkplayer.ui.video.VkVideoBrowser
+import dev.vernal.vkplayer.web.WebStream
+import dev.vernal.vkplayer.video.NativeVideoResolver
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.CancellationException
 
-private enum class Tab { MUSIC, VIDEO, SETTINGS }
+private enum class PlayerScreen { AUDIO, VIDEO }
 
+@androidx.annotation.OptIn(UnstableApi::class)
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PlayerApp(
-    accessToken: String?,
-    accountName: String?,
-    authError: String?,
-    authBusy: Boolean,
-    onLogin: () -> Unit,
-    onRefreshSession: () -> Unit,
-    onLogout: () -> Unit,
-) {
-    val context = LocalContext.current
-    var tab by rememberSaveable { mutableStateOf(Tab.MUSIC) }
-    var mediaController by remember { mutableStateOf<MediaController?>(null) }
+fun PlayerApp(videoSearch: VideoSearchState) {
+	val context = LocalContext.current
+	var tab by rememberSaveable { mutableStateOf(Tab.MUSIC) }
+	val services = context.playerServices
+	val updates = services.updates
+	val updateState by updates.state.collectAsState()
+	LifecycleStartEffect(updates) {
+		updates.check()
+		onStopOrDispose {}
+	}
+	val accountState by services.session.collectAsState()
+	val musicScreens = rememberSaveableStateHolder()
+	var musicAccount by rememberSaveable { mutableStateOf<String?>(null) }
+	LaunchedEffect(accountState.account?.id) {
+		val id = accountState.account?.id
+		if (musicAccount != id) musicAccount?.let { musicScreens.removeState("music:$it") }
+		musicAccount = id
+	}
+	var fullScreen by rememberSaveable { mutableStateOf(false) }
+	var controller by remember { mutableStateOf<MediaController?>(null) }
+	var playbackAccount by remember { mutableStateOf<String?>(null) }
+	LaunchedEffect(accountState.account?.id) {
+		val current = accountState.account?.id
+		if (playbackAccount != null && playbackAccount != current) {
+			controller?.stop(); controller?.clearMediaItems(); WebStreamRegistry.clear()
+		}
+		playbackAccount = current
+	}
+	var connectionError by remember { mutableStateOf<String?>(null) }
+	var connectionAttempt by remember { mutableIntStateOf(0) }
+	var playerScreen by rememberSaveable { mutableStateOf<PlayerScreen?>(null) }
+	var loginOpen by rememberSaveable { mutableStateOf(false) }
+	var finishingLogin by rememberSaveable { mutableStateOf(false) }
+	LaunchedEffect(finishingLogin, accountState.status) {
+		if (finishingLogin && accountState.status == dev.vernal.vkplayer.auth.SessionStatus.AUTHENTICATED) {
+			finishingLogin = false
+			loginOpen = false
+			tab = Tab.MUSIC
+		}
+	}
+	var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
+	val state = rememberPlaybackState(controller)
+	val videoResolver = remember { NativeVideoResolver(context.applicationContext) }
+	val videoScope = rememberCoroutineScope()
+	var videoJob by remember { mutableStateOf<Job?>(null) }
+	var resolvingVideo by remember { mutableStateOf<String?>(null) }
+	var videoError by remember { mutableStateOf<String?>(null) }
+	DisposableEffect(videoResolver) { onDispose { videoResolver.reset() } }
 
-    DisposableEffect(context) {
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
-        future.addListener({
-            runCatching { future.get() }.onSuccess { mediaController = it }
-        }, ContextCompat.getMainExecutor(context))
-        onDispose {
-            mediaController = null
-            MediaController.releaseFuture(future)
-        }
-    }
 
-    if (accessToken == null) {
-        LoginGate(
-            configured = BuildConfig.VK_AUTH_CONFIGURED,
-            error = authError,
-            busy = authBusy,
-            onLogin = onLogin,
-        )
-        return
-    }
+	DisposableEffect(context, connectionAttempt) {
+		var disposed = false
+		connectionError = null
+		val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+		val future = MediaController.Builder(context, token).buildAsync()
+		future.addListener({
+			if (!disposed) runCatching { future.get() }
+				.onSuccess { controller = it }
+				.onFailure { connectionError = "Не удалось подключиться к плееру." }
+		}, ContextCompat.getMainExecutor(context))
+		onDispose {
+			disposed = true
+			controller = null
+			MediaController.releaseFuture(future)
+		}
+	}
 
-    Scaffold(
-        topBar = {
-            if (tab != Tab.VIDEO) {
-                TopAppBar(
-                    title = { Text("VK Player", fontWeight = FontWeight.Bold) },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background
-                    ),
-                )
-            }
-        },
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                NavigationBarItem(
-                    selected = tab == Tab.MUSIC,
-                    onClick = { tab = Tab.MUSIC },
-                    label = { Text("Музыка") },
-                    icon = { Icon(Icons.Default.MusicNote, contentDescription = null) },
-                )
-                NavigationBarItem(
-                    selected = tab == Tab.VIDEO,
-                    onClick = { tab = Tab.VIDEO },
-                    label = { Text("Видео") },
-                    icon = { Icon(Icons.Default.VideoLibrary, contentDescription = null) },
-                )
-                NavigationBarItem(
-                    selected = tab == Tab.SETTINGS,
-                    onClick = { tab = Tab.SETTINGS },
-                    label = { Text("Аккаунт") },
-                    icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                )
-            }
-        },
-    ) { padding ->
-        Box(Modifier.fillMaxSize().padding(padding)) {
-            when (tab) {
-                Tab.MUSIC -> MusicTab(mediaController, accessToken)
-                Tab.VIDEO -> VideoSearchTab()
-                Tab.SETTINGS -> AccountTab(accessToken, accountName, authError, authBusy, onLogin, onLogout)
-            }
-        }
-    }
-}
+	fun playStream(stream: WebStream) {
+		val player = controller ?: return
+		player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO).build()
+		player.setMediaItem(WebStreamRegistry.register(stream), stream.positionMs)
+		player.prepare()
+		player.play()
+		browserUrl = null
+		playerScreen = if (stream.isVideo) PlayerScreen.VIDEO else PlayerScreen.AUDIO
+		fullScreen = false
+	}
+	fun collapsePlayer() {
+		fullScreen = false
+		playerScreen = null
+	}
 
-@Composable
-private fun LoginGate(
-    configured: Boolean,
-    error: String?,
-    busy: Boolean,
-    onLogin: () -> Unit,
-) {
-    Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("VK Player", style = MaterialTheme.typography.headlineLarge,
-                fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Text(
-                if (configured) "Войдите через VK ID, чтобы продолжить."
-                else "VK ID не настроен в этой сборке.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(22.dp))
-            Button(onClick = onLogin, enabled = configured && !busy) {
-                Text("Войти через VK")
-            }
-            if (busy) {
-                Spacer(Modifier.height(16.dp))
-                CircularProgressIndicator()
-            }
-            error?.let {
-                Spacer(Modifier.height(12.dp))
-                Text(it, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-}
+	fun openWebsite(url: String) {
+		controller?.pause()
+		collapsePlayer()
+		browserUrl = url
+	}
 
-@Composable
-private fun MusicTab(controller: MediaController?, accessToken: String?) {
-    val context = LocalContext.current
-    val library = remember { LocalAudioLibrary(context) }
-    var tracks by remember { mutableStateOf(library.list()) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentTitle by remember { mutableStateOf("Нет воспроизведения") }
-    val musicProbe = remember { VkMusicAccessProbe() }
-    val probeScope = rememberCoroutineScope()
-    var probing by remember { mutableStateOf(false) }
-    var probeResult by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(accessToken) { probeResult = null }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) tracks = library.add(uris)
-    }
+	fun openWebLogin() {
+		controller?.pause()
+		collapsePlayer()
+		browserUrl = null
+		loginOpen = true
+	}
 
-    DisposableEffect(controller) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
-            override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
-                currentTitle = item?.mediaMetadata?.title?.toString() ?: "Нет воспроизведения"
-            }
-        }
-        controller?.let {
-            it.addListener(listener)
-            isPlaying = it.isPlaying
-            currentTitle = it.currentMediaItem?.mediaMetadata?.title?.toString() ?: "Нет воспроизведения"
-        }
-        onDispose { controller?.removeListener(listener) }
-    }
+	fun openVideo(url: String) {
+		if (dev.vernal.vkplayer.ui.video.vkEmbedUrl(url) == null && !url.contains("video_ext.php")) {
+			openWebsite(url)
+			return
+		}
+		videoJob?.cancel()
+		videoError = null
+		resolvingVideo = url
+		videoJob = videoScope.launch {
+			try { playStream(videoResolver.resolve(url)); resolvingVideo = null }
+			catch (e: Exception) {
+				if (e is CancellationException) throw e
+				videoError = "Не удалось открыть видео. Проверьте сеть или войдите в VK."
+			}
+		}
+	}
+	if (resolvingVideo != null) AlertDialog(
+		onDismissRequest = { videoJob?.cancel(); resolvingVideo = null },
+		containerColor = MaterialTheme.colorScheme.surface,
+		title = { Text(if (videoError == null) "Открываем видео" else "Видео недоступно") },
+		text = { if (videoError == null) CircularProgressIndicator() else Text(videoError.orEmpty()) },
+		confirmButton = { TextButton(onClick = {
+			val url = resolvingVideo
+			videoJob?.cancel(); resolvingVideo = null
+			if (url != null) openWebsite(url)
+		}) { Text("Открыть VK") } },
+		dismissButton = { TextButton(onClick = { videoJob?.cancel(); resolvingVideo = null }) { Text("Отмена") } },
+	)
 
-    Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text("Моя музыка", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Интеграция с музыкальной библиотекой VK пока не подтверждена. " +
-                "Плеер уже поддерживает ваши локальные аудиофайлы.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Spacer(Modifier.height(12.dp))
-        if (accessToken != null) {
-            OutlinedButton(onClick = {
-                probeScope.launch {
-                    probing = true
-                    probeResult = null
-                    try {
-                        probeResult = when (val result = musicProbe.check(accessToken)) {
-                            is VkMusicProbeResult.Available ->
-                                "Метод audio.get доступен. В библиотеке треков: ${result.libraryCount}. " +
-                                    if (result.containsStreamUrl) {
-                                        "URL в ответе есть; воспроизведение ещё не проверено."
-                                    } else {
-                                        "URL потока в ответе нет."
-                                    }
-                            is VkMusicProbeResult.Denied ->
-                                describeMusicProbeDenial(result.code)
-                        }
-                    } catch (_: Exception) {
-                        probeResult = "Не удалось проверить аудио API. Проверьте подключение к интернету."
-                    } finally {
-                        probing = false
-                    }
-                }
-            }, enabled = !probing) {
-                Text(if (probing) "Проверка..." else "Проверить доступ к VK Музыке")
-            }
-            probeResult?.let {
-                Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        Spacer(Modifier.height(16.dp))
-        Button(onClick = { picker.launch(arrayOf("audio/*")) }) {
-            Icon(Icons.Default.Add, contentDescription = null)
-            Spacer(Modifier.size(8.dp))
-            Text("Добавить аудиофайлы")
-        }
-        Spacer(Modifier.height(16.dp))
-        Text("Локальная библиотека · ${tracks.size}", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(6.dp))
-        if (tracks.isEmpty()) {
-            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("Добавьте несколько треков для проверки плеера.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        } else {
-            LazyColumn(Modifier.weight(1f)) {
-                itemsIndexed(tracks, key = { _, track -> track.uri }) { index, track ->
-                    ListItem(
-                        headlineContent = {
-                            Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        },
-                        supportingContent = { Text("Файл на устройстве") },
-                        leadingContent = {
-                            Icon(Icons.Default.MusicNote, contentDescription = null)
-                        },
-                        modifier = Modifier.clickable { playTrack(controller, tracks, index) },
-                    )
-                    HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
-                }
-            }
-        }
-        Card(
-            modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-            shape = RoundedCornerShape(18.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant
-            ),
-        ) {
-            Row(
-                Modifier.fillMaxWidth().padding(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Icon(Icons.Default.MusicNote, contentDescription = null)
-                Text(
-                    currentTitle,
-                    Modifier.weight(1f).padding(start = 12.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                IconButton(onClick = { controller?.seekToPreviousMediaItem() }) {
-                    Icon(Icons.Default.SkipPrevious, contentDescription = "Предыдущий")
-                }
-                IconButton(onClick = {
-                    if (isPlaying) controller?.pause() else controller?.play()
-                }) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlaying) "Пауза" else "Играть"
-                    )
-                }
-                IconButton(onClick = { controller?.seekToNextMediaItem() }) {
-                    Icon(Icons.Default.SkipNext, contentDescription = "Следующий")
-                }
-            }
-        }
-    }
-}
+	if (!fullScreen && resolvingVideo == null) UpdateDialog(updateState, updates)
 
-private fun playTrack(controller: MediaController?, tracks: List<LocalTrack>, index: Int) {
-    if (controller == null) return
-    val items = tracks.map {
-        MediaItem.Builder()
-            .setUri(Uri.parse(it.uri))
-            .setMediaMetadata(MediaMetadata.Builder().setTitle(it.title).build())
-            .build()
-    }
-    controller.setMediaItems(items, index, 0L)
-    controller.prepare()
-    controller.play()
-}
-
-@Composable
-private fun AccountTab(
-    accessToken: String?,
-    accountName: String?,
-    authError: String?,
-    authBusy: Boolean,
-    onLogin: () -> Unit,
-    onLogout: () -> Unit,
-) {
-    Column(Modifier.fillMaxSize().padding(18.dp)) {
-        Text("Аккаунт", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(12.dp))
-        Text(
-            if (accessToken == null) "Вы не вошли в VK"
-            else "Вход выполнен${accountName?.let { ": $it" } ?: ""}. Сессию хранит VK ID SDK.",
-        )
-        Spacer(Modifier.height(16.dp))
-        if (accessToken == null) {
-            Button(onClick = onLogin, enabled = BuildConfig.VK_AUTH_CONFIGURED && !authBusy) {
-                Text("Войти через VK")
-            }
-        } else {
-            FilledTonalButton(onClick = onLogout, enabled = !authBusy) { Text("Выйти из VK") }
-        }
-        if (!BuildConfig.VK_AUTH_CONFIGURED) {
-            Spacer(Modifier.height(16.dp))
-            Text("В этой сборке VK ID не настроен. Укажите реквизиты приложения в local.properties.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        authError?.let {
-            Spacer(Modifier.height(12.dp))
-            Text(it, color = MaterialTheme.colorScheme.error)
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("VK Музыка", style = MaterialTheme.typography.titleMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "Получение вашей библиотеки и ссылок для прослушивания пока не реализовано: " +
-                "публичный API VK не предоставляет гарантированного доступа к этим данным. " +
-                "Локальный плеер работает независимо от VK.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
+	Scaffold(
+		bottomBar = {
+			if (!loginOpen && accountState.canUseLibrary && browserUrl == null && !fullScreen) {
+				PlayerBottomBar(
+					selectedTab = tab.takeIf { playerScreen == null },
+					onSelect = { tab = it; collapsePlayer() },
+				) {
+					if (playerScreen == null) MiniPlayer(controller, state) {
+						playerScreen = if (state.isVideo) PlayerScreen.VIDEO else PlayerScreen.AUDIO
+					}
+				}
+			}
+		},
+	) { padding ->
+		Column(Modifier.fillMaxSize().then(if (fullScreen) Modifier else Modifier.padding(padding).consumeWindowInsets(padding))) {
+			connectionError?.let {
+				PlayerPanel(Modifier.fillMaxWidth().padding(16.dp)) {
+					Column(Modifier.padding(12.dp)) {
+						Text(it, color = MaterialTheme.colorScheme.error)
+						TextButton(onClick = { connectionAttempt++ }) { Text("Подключить снова") }
+					}
+				}
+			}
+			val page = browserUrl
+			when {
+				!loginOpen && accountState.status == dev.vernal.vkplayer.auth.SessionStatus.CHECKING && !accountState.canUseLibrary ->
+					Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) { CircularProgressIndicator() }
+				loginOpen || !accountState.canUseLibrary -> VkWebLogin(
+					canClose = accountState.canUseLibrary,
+					onClose = { loginOpen = false; finishingLogin = false },
+					completing = finishingLogin && accountState.status == dev.vernal.vkplayer.auth.SessionStatus.CHECKING,
+					completionFailed = finishingLogin && accountState.status in setOf(dev.vernal.vkplayer.auth.SessionStatus.SIGNED_OUT,
+						dev.vernal.vkplayer.auth.SessionStatus.OFFLINE, dev.vernal.vkplayer.auth.SessionStatus.EXPIRED),
+					onSignedIn = { identity ->
+						loginOpen = true
+						finishingLogin = true
+						services.refreshAccount(sync = true, loginIdentity = identity)
+					},
+				)
+				page != null -> VkVideoBrowser(
+					url = page,
+					onClose = { browserUrl = null },
+					onOpenExternally = { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(page))) } },
+					onStream = if (controller != null) ::playStream else null,
+				)
+				playerScreen == PlayerScreen.VIDEO -> VideoPlayerScreen(
+					controller = controller, state = state, results = videoSearch.items.value,
+					fullScreen = fullScreen, onFullScreen = { fullScreen = it },
+					onClose = ::collapsePlayer,
+					onOpenVideo = ::openVideo, onSource = ::openWebsite,
+				)
+				playerScreen == PlayerScreen.AUDIO -> NowPlaying(controller, state, onClose = ::collapsePlayer, onSource = ::openWebsite)
+				tab == Tab.VIDEO -> VideoSearchTab(onOpenVideo = ::openVideo, state = videoSearch, account = requireNotNull(accountState.account).id)
+				tab == Tab.MUSIC -> musicScreens.SaveableStateProvider("music:${accountState.account?.id}") {
+					MusicLibraryTab(controller, onPlaying = { playerScreen = PlayerScreen.AUDIO })
+				}
+				else -> dev.vernal.vkplayer.ui.account.AccountTab(accountState, controller, onLogin = ::openWebLogin, onLogout = {
+					controller?.stop(); controller?.clearMediaItems()
+					videoJob?.cancel(); videoResolver.reset()
+					videoSearch.clear()
+					WebStreamRegistry.clear(); services.logout()
+				})
+			}
+		}
+	}
 }

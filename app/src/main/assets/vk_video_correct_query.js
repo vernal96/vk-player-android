@@ -50,6 +50,14 @@
   );
   if (button) { button.click(); return 'button-clicked'; }
 
-  // The site's live-search implementation may react to the input event.
+  // Current VK Video uses a React search input without a form or submit
+  // button. Give its state update time to commit, then use its Enter handler.
+  setTimeout(function () {
+    ['keydown', 'keypress', 'keyup'].forEach(function (type) {
+      search.dispatchEvent(new KeyboardEvent(type, {
+        key: 'Enter', code: 'Enter', keyCode: 13, which: 13, bubbles: true
+      }));
+    });
+  }, 100);
   return 'field-updated';
 })(__EXPECTED_QUERY_JSON__)

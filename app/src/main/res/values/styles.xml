@@ -1,1 +1,9 @@
-<resources><style name="Theme.VkPlayer" parent="@android:style/Theme.Material.Light.NoActionBar"><item name="android:statusBarColor">#10121A</item><item name="android:navigationBarColor">#10121A</item><item name="android:windowLightStatusBar">false</item></style></resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
+	<style name="Theme.VkPlayer" parent="@android:style/Theme.Material.Light.NoActionBar">
+		<item name="android:statusBarColor">#10121A</item>
+		<item name="android:navigationBarColor">#10121A</item>
+		<item name="android:windowLightStatusBar">false</item>
+		<!-- Compose owns both palettes, including an explicitly light theme on a dark OS. -->
+		<item name="android:forceDarkAllowed" tools:targetApi="29">false</item>
+	</style>
+</resources>

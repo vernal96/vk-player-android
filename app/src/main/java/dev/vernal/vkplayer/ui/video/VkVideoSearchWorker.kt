@@ -20,13 +20,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.hideFromAccessibility
 import dev.vernal.vkplayer.video.VkWebVideo
+import dev.vernal.vkplayer.video.VideoSort
 import dev.vernal.vkplayer.video.VkWebVideoParser
 import dev.vernal.vkplayer.video.isTrustedVkWebsiteUrl
 import dev.vernal.vkplayer.video.isVkVideoSearchPageUrl
 import dev.vernal.vkplayer.video.vkPublicVideoSearchUrl
 import org.json.JSONObject
 import org.json.JSONTokener
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Loads an official VK video search page in a single persistent WebView, scans
@@ -39,6 +43,7 @@ import org.json.JSONTokener
 @Composable
 fun VkVideoSearchWorker(
     query: String,
+    sort: VideoSort = VideoSort.RELEVANCE,
     requestMore: Int,
     onItems: (List<VkWebVideo>) -> Unit,
     onLoading: (Boolean) -> Unit,
@@ -70,6 +75,7 @@ fun VkVideoSearchWorker(
     var foundAny by remember { mutableStateOf(false) }
     var lastDiagnostic by remember { mutableStateOf<String?>(null) }
     var disposed by remember { mutableStateOf(false) }
+    var correctedSortHost by remember { mutableStateOf<String?>(null) }
 
     fun isSearchPage(view: WebView): Boolean =
         view.url?.let(::isVkVideoSearchPageUrl) == true
@@ -92,7 +98,7 @@ fun VkVideoSearchWorker(
         view.evaluateJavascript(extractor) { raw ->
             if (disposed || browser !== view || epoch != currentEpoch) return@evaluateJavascript
             val snapshot = VkWebVideoParser.scanFromJavascriptResult(raw)
-            if (snapshot != null && snapshot.matchesRequestedQuery(query)) {
+            if (snapshot != null && snapshot.matchesRequestedQuery(query, sort)) {
                 if (snapshot.videos.isNotEmpty()) {
                     foundAny = true
                     onItemsLatest(snapshot.videos)
@@ -103,6 +109,11 @@ fun VkVideoSearchWorker(
                 lastDiagnostic = snapshot.safeDiagnostic(query)
             }
             if (finalScan) {
+                if (!foundAny && !fallbackOpened) {
+                    fallbackOpened = true
+                    view.loadUrl(vkPublicVideoSearchUrl(query, sort))
+                    return@evaluateJavascript
+                }
                 if (!foundAny) {
                     onErrorLatest(
                         "Не удалось подтвердить выдачу по запросу. " +
@@ -151,11 +162,16 @@ fun VkVideoSearchWorker(
     }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.clearAndSetSemantics { hideFromAccessibility() },
         factory = { ctx ->
             WebView(ctx).apply {
+                // This is a DOM worker behind the native list. Exposing its
+                // virtual nodes can obscure Compose cards in accessibility.
+                importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
+                val chromeVersion = Regex("Chrome/([0-9.]+)").find(settings.userAgentString)?.groupValues?.get(1) ?: "124.0.0.0"
+                settings.userAgentString = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/$chromeVersion Safari/537.36"
                 settings.allowFileAccess = false
                 settings.allowContentAccess = false
                 settings.javaScriptCanOpenWindowsAutomatically = false
@@ -193,6 +209,19 @@ fun VkVideoSearchWorker(
                         }
 
                         val currentUrl = view.url.orEmpty()
+                        // VK's desktop-to-mobile redirect preserves q but can
+                        // drop sort. Reapply it on the final trusted search host.
+                        val address = currentUrl.toHttpUrlOrNull()
+                        if (address != null && isSearchPage(view) &&
+                            address.queryParameter("q") == query &&
+                            address.queryParameter("sort")?.takeIf { it.isNotBlank() } != sort.parameter &&
+                            correctedSortHost != address.host
+                        ) {
+                            correctedSortHost = address.host
+                            view.loadUrl(address.newBuilder().removeAllQueryParameters("sort")
+                                .apply { sort.parameter?.let { addQueryParameter("sort", it) } }.build().toString())
+                            return
+                        }
                         // When VK navigates after submitting the search form,
                         // don't resubmit on every onPageFinished callback.
                         if (!searchStarted && currentUrl.contains("?q=")) {
@@ -229,7 +258,7 @@ fun VkVideoSearchWorker(
                                         } else if (index == 3 && !fallbackOpened) {
                                             fallbackOpened = true
                                             searchStarted = true
-                                            view.loadUrl(vkPublicVideoSearchUrl(query))
+                                            view.loadUrl(vkPublicVideoSearchUrl(query, sort))
                                         }
                                     }
                                 }, delay)
@@ -251,7 +280,7 @@ fun VkVideoSearchWorker(
                 browser = this
                 // Prefer VK's own search UI. Loading a prebuilt Unicode URL
                 // is only a fallback when no search form can be found.
-                loadUrl("https://vkvideo.ru/")
+                loadUrl(if (sort == VideoSort.RELEVANCE) "https://vkvideo.ru/" else vkPublicVideoSearchUrl(query, sort))
             }
         },
         onRelease = { view ->

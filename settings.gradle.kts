@@ -3,7 +3,6 @@ pluginManagement {
         google()
         mavenCentral()
         gradlePluginPortal()
-        maven("https://nexus-external.vkteam.ru/repository/maven/")
     }
 }
 dependencyResolutionManagement {
@@ -11,7 +10,6 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        maven("https://nexus-external.vkteam.ru/repository/maven/")
     }
 }
 rootProject.name = "VkPlayerAndroid"

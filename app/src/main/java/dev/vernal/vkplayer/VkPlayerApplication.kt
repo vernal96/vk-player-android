@@ -1,11 +1,14 @@
 package dev.vernal.vkplayer
 
 import android.app.Application
-import com.vk.id.VKID
+import android.webkit.WebView
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VkPlayerApplication : Application() {
-    override fun onCreate() {
-        super.onCreate()
-        if (BuildConfig.VK_AUTH_CONFIGURED) VKID.init(this)
-    }
+	val services by lazy { PlayerServices(this) }
+
+	override fun onCreate() {
+		super.onCreate()
+		WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
+	}
 }
