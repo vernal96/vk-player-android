@@ -329,7 +329,10 @@ internal fun PlaybackPosition(
 					colors = seekColors,
 					thumb = {
 						val color = if (seekEnabled) activeColor else if (overVideo) trackColor else scheme.onSurface.copy(alpha = 0.38f)
-						Box(Modifier.size(thumbSize).background(color, CircleShape))
+						// Material 3 reserves at least 16 dp for the thumb slot.
+						Box(Modifier.size(width = thumbSize, height = 16.dp), contentAlignment = Alignment.Center) {
+							Box(Modifier.size(thumbSize).background(color, CircleShape))
+						}
 					},
 					track = { sliderState ->
 						SliderDefaults.Track(
