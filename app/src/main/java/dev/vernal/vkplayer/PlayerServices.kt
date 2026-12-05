@@ -1,5 +1,6 @@
 package dev.vernal.vkplayer
 
+import dev.vernal.vkplayer.playback.PlaybackHistory
 import android.content.Context
 import android.webkit.CookieManager
 import android.webkit.WebStorage
@@ -44,6 +45,7 @@ class PlayerServices(private val context: Context) {
 	internal val updates by lazy { dev.vernal.vkplayer.update.AppUpdates(context, scope) }
 	val settings = dev.vernal.vkplayer.ui.theme.AppSettings(context)
 	val store = MusicLibraryStore(context)
+	internal val playbackHistory = PlaybackHistory(context)
 	private val mutableStorage = MutableStateFlow(StorageState())
 	val storage = mutableStorage.asStateFlow()
 	private var clearGeneration = 0
@@ -212,7 +214,7 @@ class PlayerServices(private val context: Context) {
 	fun downloadAll(tracks: List<VkTrack>) = downloadQueue.enqueue(tracks)
 	fun cancelPendingDownloads() = downloadQueue.pause()
 
-	fun mediaItem(track: VkTrack) = track.mediaItem(artwork.uri(track))
+	fun mediaItem(track: VkTrack, playlist: String? = null) = track.mediaItem(artwork.uri(track), playlist)
 
 	fun redownload(track: VkTrack) {
 		val requestedEpoch = epoch
@@ -334,6 +336,7 @@ class PlayerServices(private val context: Context) {
 	}
 
 	fun logout() {
+		mutableSession.value.account?.id?.let(playbackHistory::clearSelection)
 		epoch++
 		sessionJob?.cancel()
 		website.reset()

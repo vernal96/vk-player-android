@@ -70,6 +70,12 @@ class MusicLibraryStore(context: Context, name: String = "music-library.db") : S
 		arrayOf(account, collection)).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.asTrack()) } }
 
 	@Synchronized
+	fun tracksById(account: String): Map<String, VkTrack> = readableDatabase.query("tracks", null, "account=?",
+		arrayOf(account), null, null, null).use { cursor ->
+		buildMap { while (cursor.moveToNext()) cursor.asTrack().let { put(it.id, it) } }
+	}
+
+	@Synchronized
 	fun track(account: String, id: String): VkTrack? = readableDatabase.query("tracks", null, "account=? AND id=?",
 		arrayOf(account, id), null, null, null).use { if (it.moveToFirst()) it.asTrack() else null }
 

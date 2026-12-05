@@ -33,6 +33,7 @@ import dev.vernal.vkplayer.ui.music.MusicLibraryTab
 import dev.vernal.vkplayer.ui.auth.VkWebLogin
 import androidx.activity.compose.BackHandler
 import dev.vernal.vkplayer.music.LocalAudioLibrary
+import dev.vernal.vkplayer.playback.PLAYBACK_ACCOUNT
 import dev.vernal.vkplayer.playback.PlaybackService
 import dev.vernal.vkplayer.playback.WebStreamRegistry
 import dev.vernal.vkplayer.ui.playback.MiniPlayer
@@ -45,6 +46,8 @@ import dev.vernal.vkplayer.ui.video.VideoSearchTab
 import dev.vernal.vkplayer.ui.video.VkVideoBrowser
 import dev.vernal.vkplayer.web.WebStream
 import dev.vernal.vkplayer.video.NativeVideoResolver
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
@@ -75,13 +78,6 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 	var fullScreen by rememberSaveable { mutableStateOf(false) }
 	var controller by remember { mutableStateOf<MediaController?>(null) }
 	var playbackAccount by remember { mutableStateOf<String?>(null) }
-	LaunchedEffect(accountState.account?.id) {
-		val current = accountState.account?.id
-		if (playbackAccount != null && playbackAccount != current) {
-			controller?.stop(); controller?.clearMediaItems(); WebStreamRegistry.clear()
-		}
-		playbackAccount = current
-	}
 	var connectionError by remember { mutableStateOf<String?>(null) }
 	var connectionAttempt by remember { mutableIntStateOf(0) }
 	var playerScreen by rememberSaveable { mutableStateOf<PlayerScreen?>(null) }
@@ -121,10 +117,43 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 		}
 	}
 
+	var restoredCollection by rememberSaveable { mutableStateOf<String?>(null) }
+	LaunchedEffect(controller, accountState.account?.id) {
+		val player = controller ?: return@LaunchedEffect
+		val account = accountState.account?.id
+		val changedAccount = playbackAccount != null && playbackAccount != account
+		playbackAccount = account
+		if (account == null && !changedAccount) return@LaunchedEffect
+		val current = player.currentMediaItem
+		val owner = current?.mediaMetadata?.extras?.getString(PLAYBACK_ACCOUNT)
+			?: current?.mediaId?.takeIf { it.startsWith("vk-audio:") }?.substringAfter(':')?.substringBefore(':')
+		if (changedAccount || owner != null && owner != account) {
+			player.stop()
+			player.clearMediaItems()
+			WebStreamRegistry.clear()
+		}
+		if (account == null || player.mediaItemCount != 0) return@LaunchedEffect
+		val saved = withContext(Dispatchers.IO) { services.playbackHistory.restore(account, services) } ?: return@LaunchedEffect
+		if (player.mediaItemCount != 0 || services.session.value.account?.id != account) return@LaunchedEffect
+		player.pause()
+		player.setMediaItems(saved.items, saved.index, saved.position)
+		player.repeatMode = saved.repeat
+		player.shuffleModeEnabled = saved.shuffle
+		tab = if (saved.video) Tab.VIDEO else Tab.MUSIC
+		playerScreen = null
+		fullScreen = false
+		browserUrl = null
+		restoredCollection = if (saved.video) null else saved.playlist ?: "library"
+	}
+
 	fun playStream(stream: WebStream) {
 		val player = controller ?: return
 		player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().clearOverridesOfType(androidx.media3.common.C.TRACK_TYPE_VIDEO).build()
-		player.setMediaItem(WebStreamRegistry.register(stream), stream.positionMs)
+		val account = accountState.account?.id
+		val position = if (stream.isVideo && account != null) {
+			services.playbackHistory.videoPosition(account, stream.pageUrl) ?: stream.positionMs
+		} else stream.positionMs
+		player.setMediaItem(WebStreamRegistry.register(stream, account), position)
 		player.prepare()
 		player.play()
 		browserUrl = null
@@ -158,7 +187,12 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 		videoError = null
 		resolvingVideo = url
 		videoJob = videoScope.launch {
-			try { playStream(videoResolver.resolve(url)); resolvingVideo = null }
+			try {
+				val account = accountState.account?.id
+				val stream = videoResolver.resolve(url)
+				if (services.session.value.account?.id == account) playStream(stream)
+				resolvingVideo = null
+			}
 			catch (e: Exception) {
 				if (e is CancellationException) throw e
 				videoError = "Не удалось открыть видео. Проверьте сеть или войдите в VK."
@@ -238,7 +272,7 @@ fun PlayerApp(videoSearch: VideoSearchState) {
 				playerScreen == PlayerScreen.AUDIO -> NowPlaying(controller, state, onClose = ::collapsePlayer, onSource = ::openWebsite)
 				tab == Tab.VIDEO -> VideoSearchTab(onOpenVideo = ::openVideo, state = videoSearch, account = requireNotNull(accountState.account).id)
 				tab == Tab.MUSIC -> musicScreens.SaveableStateProvider("music:${accountState.account?.id}") {
-					MusicLibraryTab(controller)
+					MusicLibraryTab(controller, restoredCollection) { restoredCollection = null }
 				}
 				else -> dev.vernal.vkplayer.ui.account.AccountTab(accountState, controller, onLogin = ::openWebLogin, onLogout = {
 					controller?.stop(); controller?.clearMediaItems()

@@ -1,5 +1,7 @@
 package dev.vernal.vkplayer.ui.playback
 
+import dev.vernal.vkplayer.playback.VIDEO_DURATION
+import dev.vernal.vkplayer.playback.VIDEO_PAGE
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -95,13 +97,13 @@ fun rememberPlaybackState(controller: MediaController?): PlaybackState {
 			state.playWhenReady = controller?.playWhenReady == true
 			state.buffering = controller?.playbackState == Player.STATE_BUFFERING
 			state.isVideo = controller?.mediaMetadata?.mediaType in setOf(MediaMetadata.MEDIA_TYPE_VIDEO, MediaMetadata.MEDIA_TYPE_MOVIE)
-			state.duration = controller?.duration?.coerceAtLeast(0) ?: 0
+			state.duration = controller?.duration?.takeIf { it > 0 } ?: item?.mediaMetadata?.extras?.getLong(VIDEO_DURATION) ?: 0
 			state.position = controller?.currentPosition?.coerceAtLeast(0) ?: 0
 			state.seekable = controller?.isCurrentMediaItemSeekable == true
 			state.repeat = controller?.repeatMode ?: Player.REPEAT_MODE_OFF
 			state.shuffle = controller?.shuffleModeEnabled == true
 			state.error = controller?.playerError?.let(::playbackErrorMessage)
-			state.pageUrl = controller?.currentMediaItem?.mediaId?.let { WebStreamRegistry.get(it)?.pageUrl }
+			state.pageUrl = controller?.currentMediaItem?.mediaId?.let { WebStreamRegistry.get(it)?.pageUrl } ?: item?.mediaMetadata?.extras?.getString(VIDEO_PAGE)
 		}
 		val listener = object : Player.Listener {
 			override fun onEvents(player: Player, events: Player.Events) = update()
@@ -249,7 +251,7 @@ fun NowPlaying(controller: MediaController?, state: PlaybackState, onClose: () -
 				}
 				Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically,
 					horizontalArrangement = Arrangement.SpaceEvenly) {
-					IconButton(onClick = { controller?.seekToPrevious() }, enabled = state.hasItem) {
+					IconButton(onClick = { controller?.seekToPreviousMediaItem() }, enabled = controller?.hasPreviousMediaItem() == true) {
 						Icon(Icons.Default.SkipPrevious, "Предыдущий")
 					}
 					IconButton(onClick = { controller?.seekBack() }, enabled = state.seekable) {

@@ -1,5 +1,7 @@
 package dev.vernal.vkplayer.music
 
+import android.os.Bundle
+import dev.vernal.vkplayer.playback.PLAYLIST
 import android.net.Uri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
@@ -18,11 +20,12 @@ data class VkTrack(
 	val mediaId: String get() = "vk-audio:$accountId:$id"
 
 	fun mediaItem(): MediaItem = mediaItem(artwork)
-	fun mediaItem(artworkUri: String?): MediaItem = MediaItem.Builder()
+	fun mediaItem(artworkUri: String?, playlist: String? = null): MediaItem = MediaItem.Builder()
 		.setMediaId(mediaId)
 		.setUri("vkplayer://audio/$accountId/$id")
 		.setMediaMetadata(MediaMetadata.Builder()
 			.setTitle(title).setArtist(artist)
+			.setExtras(playlist?.let { Bundle().apply { putString(PLAYLIST, it) } })
 			.setArtworkUri(artworkUri?.let(Uri::parse))
 			.setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC).build())
 		.build()

@@ -6,7 +6,7 @@ import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.view.WindowManager
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitVerticalTouchSlopOrCancellation
@@ -29,6 +29,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.viewinterop.AndroidView
@@ -128,14 +129,25 @@ internal fun VideoSurface(
 			useController = false
 			player = controller
 		} }, update = { if (it.player !== controller) it.player = controller }, onRelease = { it.player = null })
+		val toggleControls by rememberUpdatedState {
+			onControlsVisible(!controlsVisible)
+			menu = false
+			seeking = false
+			interaction++
+		}
 		Box(Modifier.matchParentSize()
-			.clickable(interactionSource = null, indication = null) {
-				onControlsVisible(!controlsVisible)
-				menu = false
-				seeking = false
-				interaction++
+			.pointerInput(controller) {
+				detectTapGestures(onTap = { toggleControls() }, onDoubleTap = { point ->
+					if (controller?.isCurrentMediaItemSeekable == true) {
+						if (point.x < size.width / 2f) controller.seekBack() else controller.seekForward()
+						interaction++
+					}
+				})
 			}
-			.semantics { contentDescription = if (controlsVisible) "Скрыть управление видео" else "Показать управление видео" })
+			.semantics {
+				contentDescription = if (controlsVisible) "Скрыть управление видео" else "Показать управление видео"
+				onClick { toggleControls(); true }
+			})
 
 		if (controlsVisible) {
 			val overlayColors = IconButtonDefaults.filledIconButtonColors(

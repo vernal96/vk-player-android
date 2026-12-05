@@ -20,7 +20,7 @@ import java.io.IOException
 
 /** Resolve only items ExoPlayer prepares (current/next), including while screen is off. */
 @UnstableApi
-class ResolvingMusicSource(private val item: MediaItem, private val resolve: suspend () -> MediaSource) : CompositeMediaSource<Unit>() {
+class ResolvingMediaSource(private val item: MediaItem, private val resolve: suspend () -> MediaSource) : CompositeMediaSource<Unit>() {
 	private var child: MediaSource? = null
 	private var failure: IOException? = null
 	private var job: Job? = null
@@ -44,7 +44,7 @@ class ResolvingMusicSource(private val item: MediaItem, private val resolve: sus
 			} catch (e: Exception) {
 				if (e is CancellationException) return@launch
 
-				sourceHandler.post { if (!released && generation == requestGeneration) failure = IOException("Не удалось открыть выбранный трек. Проверьте вход в VK и сеть.", e) }
+				sourceHandler.post { if (!released && generation == requestGeneration) failure = IOException("Не удалось открыть материал. Проверьте вход в VK и сеть.", e) }
 			}
 		}
 	}

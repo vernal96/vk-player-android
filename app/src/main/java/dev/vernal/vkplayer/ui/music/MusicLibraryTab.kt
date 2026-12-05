@@ -45,12 +45,19 @@ import dev.vernal.vkplayer.ui.theme.PlayerSearchField
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-fun MusicLibraryTab(controller: MediaController?) {
+fun MusicLibraryTab(controller: MediaController?, restoredCollection: String? = null, onRestored: () -> Unit = {}) {
 	val services = LocalContext.current.playerServices
 	val library by services.library.collectAsState()
 	val playlists by services.playlists.collectAsState()
 	var showPlaylists by rememberSaveable { mutableStateOf(false) }
 	var selected by rememberSaveable { mutableStateOf<String?>(null) }
+	LaunchedEffect(restoredCollection) {
+		if (restoredCollection != null) {
+			selected = restoredCollection.takeUnless { it == "library" }
+			showPlaylists = selected != null
+			onRestored()
+		}
+	}
 	val playlist = playlists.items.firstOrNull { it.key == selected }
 	val holder = rememberSaveableStateHolder()
 	LaunchedEffect(library.account) { services.downloadQueue.resume() }
@@ -104,7 +111,7 @@ fun MusicLibraryTab(controller: MediaController?) {
 				}
 			}
 		} else holder.SaveableStateProvider(selected ?: "library") {
-			MusicTracks(controller,
+			MusicTracks(controller, selected,
 				allTracks = if (selected == null) library.tracks else playlists.tracks[selected].orEmpty(),
 				loaded = selected == null || selected in playlists.loaded,
 				syncing = if (selected == null) library.syncing else selected in playlists.loading,
@@ -137,7 +144,7 @@ private fun MusicSections(showPlaylists: Boolean, onSelect: (Boolean) -> Unit) {
 
 @androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun ColumnScope.MusicTracks(controller: MediaController?,
+private fun ColumnScope.MusicTracks(controller: MediaController?, playlist: String?,
 	allTracks: List<VkTrack>, loaded: Boolean, syncing: Boolean, error: String?, onRefresh: () -> Unit) {
 	val context = LocalContext.current
 	val services = context.playerServices
@@ -233,7 +240,7 @@ private fun ColumnScope.MusicTracks(controller: MediaController?,
 						}
 					},
 					modifier = Modifier.clickable(enabled = controller != null && !queue.clearing) {
-						controller?.setMediaItems(tracks.map(services::mediaItem), tracks.indexOf(track), 0)
+						controller?.setMediaItems(tracks.map { services.mediaItem(it, playlist) }, tracks.indexOf(track), 0)
 						controller?.prepare(); controller?.play()
 					})
 			}
